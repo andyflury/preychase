@@ -2,7 +2,7 @@
 
 **Play it: <https://andyflury.github.io/preychase/>**
 
-An AR browser game for a 7-year-old: virtual animals stand on the real floor of the apartment or garden. It runs in Chrome on Android through WebXR `immersive-ar`. Today the game calibrates the floor by hit-test and sets an idling fox on it 1.5 m in front of the player, lit by the session's light estimate and grounded by a soft contact shadow. The full concept and milestone plan is `PREY-CHASE-PLAN.md`.
+An AR browser game for a 7-year-old: virtual animals stand on the real floor of the apartment or garden. It runs in Chrome on Android through WebXR `immersive-ar`. Today the game calibrates the floor by hit-test and sets an idling fox on it 1.5 m in front of the player, lit by the session's light estimate and grounded by a soft contact shadow. Real objects nearer than the fox hide it through the phone's depth sensing, with soft edges. The full concept and milestone plan is `PREY-CHASE-PLAN.md`.
 
 ## Run
 
@@ -15,9 +15,9 @@ Open `http://localhost:5173` on the phone (for example through `adb reverse tcp:
 
 ## Pages for checking
 
-- `/dev/sim.html` runs the same game in a virtual room on the desktop: drag to look, WASD or arrow keys to walk. The floor is y = 0 and the light is fixed.
+- `/dev/sim.html` runs the same game in a virtual room on the desktop: drag to look, WASD or arrow keys to walk. The floor is y = 0 and the light is fixed. The room hides the fox through a depth map rendered from it, the same way real furniture does on the phone; there is free floor behind the sofa.
 - `/tools/depth-test.html` checks whether the phone provides WebXR depth data.
-- `?debug` on either game page shows fps, the granted depth sensing (usage, format, map size), light estimation and the calibrated floor height.
+- `?debug` on either game page shows fps with the average and worst frame time, the depth source (usage, format, map size, "(none)" while no current depth map exists), light estimation and the calibrated floor height. The "Tiefe" switch lays the depth map over the view in false colour (near red, far blue, no data clear) to check that it lines up with the real furniture. A tap on the floor (a click in the simulation) moves the fox there, facing the player, for example behind the sofa.
 
 Every tunable number is in `src/tuning.ts`.
 

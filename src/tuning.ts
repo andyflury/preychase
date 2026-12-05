@@ -74,10 +74,41 @@ export const SIM = {
   maxPitch: 80,
   /** Vertical field of view, degrees. */
   fov: 65,
+  /** Colour behind the virtual room. */
+  backgroundColor: 0xd9e0e4,
+  /** Largest pointer travel in CSS pixels that still counts as a tap rather than a drag. */
+  tapSlop: 6,
+  /** Size of the synthetic depth map in pixels, landscape like the device's. */
+  depthMapSize: [160, 90] as const,
+};
+
+/** Real-world depth map. Distances metres. */
+export const DEPTH = {
+  /** Readings beyond this distance count as no data. */
+  maxMeters: 8,
+  /** Depth stored where there is no data: far enough that nothing is hidden. Must stay below the half-float limit 65504. */
+  farMeters: 1000,
+  /** Seconds the last depth map stays in use while the session delivers none. */
+  maxAgeSeconds: 0.25,
+};
+
+/** Hiding animals behind real objects. Distances metres. */
+export const OCCLUSION = {
+  /** How far behind the real surface a fragment starts to fade. */
+  bias: 0.05,
+  /** Distance behind the fade start over which a fragment goes from fully visible to hidden. */
+  fadeBand: 0.12,
+  /** Offset of the four depth samples around a fragment along each axis, in depth map texels; softens hidden edges on screen. */
+  sampleSpread: 0.5,
 };
 
 /** Debug HUD behind ?debug. */
 export const DEBUG = {
   /** Seconds between HUD refreshes. */
   refreshSeconds: 0.25,
+  /** Opacity of the false-colour depth overlay. */
+  depthOverlayOpacity: 0.55,
+  /** Depth shown warmest and coolest by the overlay, metres. */
+  depthOverlayNear: 0.5,
+  depthOverlayFar: 5,
 };

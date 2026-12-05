@@ -1,6 +1,7 @@
-import { PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { PerspectiveCamera, Quaternion, Ray, Scene, WebGLRenderer } from 'three';
 import { RENDER } from '../tuning.ts';
-import type { DepthStatus, FrameCallback, World } from '../world/world.ts';
+import type { DepthStatus, FrameCallback, TapCallback, World } from '../world/world.ts';
+import { DepthMap, trackXrDepth } from './depth.ts';
 import { calibrateFloor, type XrFrameHook } from './floor.ts';
 import { setupArLight } from './light.ts';
 
@@ -48,11 +49,11 @@ async function createArWorld(session: XRSession): Promise<World> {
   const camera = new PerspectiveCamera(70, 1, RENDER.near, RENDER.far);
   const light = setupArLight(renderer, scene, features.includes('light-estimation'));
 
-  // three's WebXRManager reads depth only for gpu-optimized sessions; cpu-optimized depth is read from the XRFrame here.
   const depth: DepthStatus = features.includes('depth-sensing')
     ? { granted: true, usage: session.depthUsage ?? 'unknown', format: session.depthDataFormat ?? 'unknown', width: 0, height: 0 }
     : { granted: false };
   if (depth.granted) console.info('[xr] depth:', depth.usage, depth.format);
+  const depthMap = new DepthMap();
 
   await renderer.xr.setSession(session);
   const space = renderer.xr.getReferenceSpace();
@@ -64,18 +65,19 @@ async function createArWorld(session: XRSession): Promise<World> {
     xrCallbacks.add(callback);
     return () => xrCallbacks.delete(callback);
   };
+  if (depth.granted && depth.usage === 'cpu-optimized') trackXrDepth(space, onXrFrame, depthMap, depth);
 
-  if (depth.granted && depth.usage === 'cpu-optimized') {
-    const stop = onXrFrame((frame) => {
-      const view = frame.getViewerPose(space)?.views[0];
-      const info = view ? frame.getDepthInformation?.(view) : null;
-      if (!info) return;
-      depth.width = info.width;
-      depth.height = info.height;
-      console.info(`[xr] depth map ${info.width}×${info.height}, rawValueToMeters ${info.rawValueToMeters}`);
-      stop();
-    });
-  }
+  const tapCallbacks: TapCallback[] = [];
+  const _orientation = new Quaternion();
+  session.addEventListener('select', (event) => {
+    const pose = event.frame.getPose(event.inputSource.targetRaySpace, space);
+    if (!pose) return;
+    const { position: p, orientation: q } = pose.transform;
+    const ray = new Ray();
+    ray.origin.set(p.x, p.y, p.z);
+    ray.direction.set(0, 0, -1).applyQuaternion(_orientation.set(q.x, q.y, q.z, q.w));
+    for (const callback of tapCallbacks) callback(ray);
+  });
 
   let last = -1;
   renderer.setAnimationLoop((time, frame) => {
@@ -90,6 +92,7 @@ async function createArWorld(session: XRSession): Promise<World> {
   const ended = new Promise<void>((resolve) => {
     session.addEventListener('end', () => {
       renderer.setAnimationLoop(null);
+      depthMap.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       resolve();
@@ -101,9 +104,11 @@ async function createArWorld(session: XRSession): Promise<World> {
     camera,
     renderer,
     depth,
+    occlusion: depthMap.occlusion,
     light,
     ended,
     onFrame: (callback) => void callbacks.push(callback),
+    onTap: (callback) => void tapCallbacks.push(callback),
     calibrateFloor: () => calibrateFloor(session, space, scene, camera, onXrFrame),
     end: () => void session.end().catch(() => {}),
   };

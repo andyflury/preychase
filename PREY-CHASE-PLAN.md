@@ -2,7 +2,7 @@
 
 AR browser game for a 7-year-old: virtual animals roam the real apartment or garden, hide behind real objects, and must be found and caught by tapping. Runs in Chrome on Android via WebXR. Hosted on GitHub Pages.
 
-Status: concept agreed, implementation starting with M0+M1. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
+Status: M0+M1 done on the S10; M2 (depth occlusion) built, awaiting the S10 check. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
 
 ---
 
@@ -94,7 +94,7 @@ Sound does most of the work for a 7-year-old.
 - **Hosting**: GitHub Pages via GitHub Actions (build on push to `main`).
 - **Persistence**: `localStorage` (album, settings).
 - **Voice**: pre-generated MP3s (script in repo, run locally with API key — key never committed or shipped).
-- **Desktop simulation**: `dev/sim.html` runs the game without WebXR in a virtual room (floor, furniture, walls) with a free camera. It feeds the same interfaces as the phone: a synthetic 160×90 depth map rendered from the virtual room, a fake hit-test and a fake light estimate. Game logic (floor map, hiding, behaviour, catching, hints) is developed and checked there; the S10 confirms the real AR parts.
+- **Desktop simulation**: `dev/sim.html` runs the game without WebXR in a virtual room (floor, walls, a sofa with free floor behind it, a table) with a free camera. The room stands in for the camera image: it is drawn first and its depth buffer cleared, so it hides animals only through the depth map, as real objects do in AR. `sim/simDepth.ts` renders the room's planar depth into a 160×90 float target from a depth camera that is landscape and turned a quarter about the view axis when the view is portrait, reads it back asynchronously whenever the view has moved, and feeds it through the same depth source as device depth, with the matching `normDepthBufferFromNormView`. The floor is y = 0 without calibration, the light is fixed, and a mouse click that doesn't drag is a tap. Game logic (floor map, hiding, behaviour, catching, hints) is developed and checked there; the S10 confirms the real AR parts.
 
 ---
 
@@ -107,13 +107,12 @@ Sound does most of the work for a 7-year-old.
 - Garden: same approach; accept minor ground unevenness. Optionally re-sample hit-test under each animal every ~0.5 s to follow slopes (stretch goal).
 
 ### 4.2 Depth occlusion (the core effect)
-Chrome on Android gives **CPU-optimised** depth; Three.js's built-in XR depth occlusion targets GPU depth, so implement custom:
-- Each frame: `frame.getDepthInformation(view)` → upload raw buffer to a `THREE.DataTexture` (160×90, luminance-alpha or float). Keep `rawValueToMeters` and `normDepthBufferFromNormView` matrix as uniforms.
-- Patch animal materials via `onBeforeCompile`: in the fragment shader, compute the fragment's view-space distance, look up real-world depth at that screen position (transform via `normDepthBufferFromNormView`), and fade alpha:
-  `alpha *= smoothstep(realDepth - 0.05, realDepth + 0.10, fragDepth)` inverted, i.e. hidden when behind real surface.
-- **Soft edges are essential**: the depth map is coarse. Use a ~10–15 cm fade band and a small bilinear/3×3 blur of depth samples. Hidden edges should look like shadow, not pixels.
-- Ignore depth beyond 8 m (treat as open space) to suppress noise (test saw spurious 23 m readings).
-- Debug toggle: overlay the depth map in false colour.
+Chrome on Android gives **CPU-optimised** depth (S10: `luminance-alpha`, 160×90, landscape even when the phone is held in portrait). three.js's built-in XR depth handling covers only GPU depth, so the game reads the depth itself.
+- **Conventions** (WebXR depth-sensing spec): normalized view coordinates have their origin at the top left of the view, x to the right, y downward. `normDepthBufferFromNormView` maps (x, y, 0, 1) in them to normalized depth-buffer coordinates, whose row 0 is the first row of the data. Depth values are the planar distance from the camera plane along the view axis, not the length of the ray. Raw 0 means no data.
+- **Depth source** (`xr/depth.ts`): each XR frame, `frame.getDepthInformation(view)` for the first view → metres (raw × `rawValueToMeters`; raw 0 and readings beyond 8 m become a far value of 1000 m that hides nothing) → 3×3 median on the CPU → one upload of a half-float single-channel texture (R16F, linear filtering). The median drops single spurious readings and fills single holes, keeps the edge between a near object and the surface behind it in place without inventing depths in between, and leaves the floor's depth gradient untouched, so the floor never reads nearer than an animal's feet.
+- **World interface**: `world.occlusion` holds the shared uniforms: the depth texture, `normDepthBufferFromNormView` as a `Matrix4`, and a valid flag. The flag is false without depth sensing and when no depth map arrived for 0.25 s; occluded materials are then fully opaque. Game code applies occlusion the same way in AR and in the simulation.
+- **Occlusion material** (`render/occlusionMaterial.ts`): `applyOcclusion` patches a material through `onBeforeCompile` and works on built-in, skinned and shader materials. The vertex shader passes the clip-space position on; per fragment, NDC → normalized view coordinates (y flipped) → depth-texture coordinates through the matrix, and clip w is the fragment's planar view depth. Four bilinear samples half a depth texel around the fragment each give `1 − smoothstep(real + 0.05, real + 0.05 + 0.12, fragmentDepth)`; their average multiplies alpha. Alpha is exactly 1 where all four samples lie behind the fragment, so an unhidden animal renders as before. Patched materials are transparent with depth writes unchanged. Every animal material and the contact shadow are patched.
+- **Debug overlay**: with `?debug`, the "Tiefe" switch in the debug panel lays the depth map over the view in false colour (near red → far blue, no data clear) through the same mapping, to check that it lines up with the real furniture.
 
 ### 4.3 Floor map & hiding-spot selection
 The game has no room mesh. It builds a coarse 2D floor map from the depth data instead, and that map decides where animals may spawn, walk and hide.
@@ -129,7 +128,7 @@ The game has no room mesh. It builds a coarse 2D floor map from the depth data i
 
 **Hiding spots**: a free cell P is a hiding spot when, from the current camera position, the line of sight to P (at the animal's body height ~0.2–0.5 m) crosses an obstacle cell, or when the live depth map at P's screen position reads nearer than `distance(camera, P) - margin`. The Hide state samples ~20 free cells within 1–3 m of the animal, scores them (hidden = high, far from player = medium, in front of the camera but hidden = best) and walks there. Free cells currently out of view count as "unknown, out of sight", which is also a fine place to hide.
 
-### 4.4 Fallback mode (no depth: Galaxy Tab S3, desktop sim)
+### 4.4 Fallback mode (no depth: Galaxy Tab S3)
 - Used whenever `depth-sensing` isn't granted. The Galaxy Tab S3 has ARCore but no Depth API, so it always plays in this mode.
 - Spawn 3–5 virtual props on the floor (bush, cardboard box, plant pot, garden: hedge segment, rock) around the play area. They mark their cells as obstacles in the floor map.
 - Animals hide behind props; normal Three.js depth buffer handles occlusion.
@@ -219,6 +218,7 @@ preychase/
    ├─ xr/light.ts           (light estimation)
    ├─ sim/                  (desktop simulation: virtual room, synthetic depth, fake hit-test)
    ├─ render/occlusionMaterial.ts
+   ├─ render/depthOverlay.ts  (debug false-colour depth)
    ├─ render/shadows.ts
    ├─ game/game.ts          (loop, spawning, scoring)
    ├─ game/animal.ts        (entity, state machine, animation)

@@ -1,9 +1,11 @@
-import { AnimationMixer, Box3, Group, Vector3, type AnimationAction } from 'three';
+import { AnimationMixer, Box3, Group, Mesh, Vector3, type AnimationAction } from 'three';
 import type { AnimalDef, AnimationRole } from '../data/animals.ts';
 import { loadModel } from '../render/models.ts';
+import { applyOcclusion } from '../render/occlusionMaterial.ts';
 import { createContactShadow } from '../render/shadows.ts';
+import type { DepthOcclusion } from '../world/world.ts';
 
-/** One animal in the world: its model scaled to real size, its animation and its contact shadow. root sits on the floor. */
+/** One animal in the world: its model scaled to real size, its animation and its contact shadow, both hidden by real depth. root sits on the floor. */
 export class Animal {
   readonly def: AnimalDef;
   readonly root = new Group();
@@ -17,10 +19,14 @@ export class Animal {
     this.actions = actions;
   }
 
-  /** Loads the animal's model from `assetRoot` and sizes it to the manifest height. */
-  static async load(def: AnimalDef, assetRoot: URL): Promise<Animal> {
+  /** Loads the animal's model from `assetRoot`, sizes it to the manifest height and lets `occlusion` hide it. */
+  static async load(def: AnimalDef, assetRoot: URL, occlusion: DepthOcclusion): Promise<Animal> {
     const gltf = await loadModel(new URL(def.model, assetRoot));
     const model = gltf.scene;
+    model.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      for (const material of [object.material].flat()) applyOcclusion(material, occlusion);
+    });
     model.updateMatrixWorld(true);
     const box = new Box3().setFromObject(model);
     const size = box.getSize(new Vector3());
@@ -39,7 +45,7 @@ export class Animal {
     animal.root.name = def.id;
     animal.root.add(model);
     const centre = box.getCenter(new Vector3()).multiplyScalar(scale);
-    const shadow = createContactShadow(size.x * scale, size.z * scale);
+    const shadow = createContactShadow(size.x * scale, size.z * scale, occlusion);
     shadow.position.x = centre.x;
     shadow.position.z = centre.z;
     animal.root.add(shadow);

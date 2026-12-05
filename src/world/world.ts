@@ -1,4 +1,4 @@
-import type { PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
+import type { IUniform, Matrix4, PerspectiveCamera, Ray, Scene, Texture, Vector3, WebGLRenderer } from 'three';
 
 /** Result of floor calibration. */
 export interface FloorCalibration {
@@ -13,12 +13,27 @@ export type DepthStatus =
   | { granted: false }
   | {
       granted: true;
-      usage: XRDepthUsage | 'unknown';
+      /** 'simulated' when the desktop simulation renders the depth of its virtual room. */
+      usage: XRDepthUsage | 'simulated' | 'unknown';
       format: XRDepthDataFormat | 'unknown';
       /** Size of the latest depth map in pixels, 0 until one arrived. */
       width: number;
       height: number;
     };
+
+/**
+ * Real-world depth as occluded materials consume it; every material shares these uniform objects.
+ * Follows the WebXR depth-sensing conventions: normalized view coordinates have their origin at the top left of the view
+ * with y growing downward, and depth is the planar distance from the camera plane, not the distance along the ray.
+ */
+export interface DepthOcclusion {
+  /** Planar depth in metres in the red channel, linearly filtered; DEPTH.farMeters where there is no data. */
+  readonly map: IUniform<Texture>;
+  /** Normalized view coordinates (x, y, 0, 1) to texture coordinates of `map`. */
+  readonly uvFromView: IUniform<Matrix4>;
+  /** False while no current depth map exists; occluded materials are then fully opaque. */
+  readonly valid: IUniform<boolean>;
+}
 
 /** What the session knows about the room's light. */
 export interface LightStatus {
@@ -31,6 +46,9 @@ export interface LightStatus {
 /** Called once per frame before rendering; dt in seconds. */
 export type FrameCallback = (dt: number) => void;
 
+/** Called for a tap on the view that no HUD button took; `ray` starts at the eye and points into the world. */
+export type TapCallback = (ray: Ray) => void;
+
 /**
  * The game's only way to reach the world. The WebXR AR session and the desktop simulation implement it;
  * game code never checks which one it runs in. World units are metres, +Y up.
@@ -41,9 +59,11 @@ export interface World {
   readonly camera: PerspectiveCamera;
   readonly renderer: WebGLRenderer;
   onFrame(callback: FrameCallback): void;
+  onTap(callback: TapCallback): void;
   /** Finds the floor; resolves once. */
   calibrateFloor(): Promise<FloorCalibration>;
   readonly depth: DepthStatus;
+  readonly occlusion: DepthOcclusion;
   readonly light: LightStatus;
   /** Ends the session and releases the renderer. */
   end(): void;

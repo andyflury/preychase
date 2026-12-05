@@ -201,9 +201,33 @@ canvas {
   position: absolute;
   top: 8px;
   left: 8px;
-  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   padding: 6px 8px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.55);
   font: 12px/1.35 ui-monospace, monospace;
+}
+
+.hud-debug pre {
+  margin: 0;
+  font: inherit;
+}
+
+.hud-debug-toggle {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 2px solid #fff;
+  border-radius: 22px;
+  background: transparent;
+  color: #fff;
+  font: 600 15px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.hud-debug-toggle[aria-pressed='true'] {
+  background: #fff;
+  color: #000;
 }
