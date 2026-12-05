@@ -2,7 +2,7 @@
 
 AR browser game for a 7-year-old: virtual animals roam the real apartment or garden, hide behind real objects, and must be found and caught by tapping. Runs in Chrome on Android via WebXR. Hosted on GitHub Pages.
 
-Status: M0+M1 done on the S10; M2 (depth occlusion) built, awaiting the S10 check. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
+Status: M0–M2 done and checked on the S10; next is M3. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
 
 ---
 
