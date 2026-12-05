@@ -47,8 +47,6 @@ export const LIGHT = {
   sunIntensity: 1.6,
   /** Direction towards the sun, not normalised. */
   sunDirection: [0.6, 1.5, 0.8] as const,
-  /** Ask the AR session for a reflection cube map too. */
-  environmentEstimation: true,
 };
 
 /** Renderer settings. */

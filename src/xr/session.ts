@@ -3,17 +3,11 @@ import { RENDER } from '../tuning.ts';
 import type { DepthStatus, FrameCallback, World } from '../world/world.ts';
 import { calibrateFloor, type XrFrameHook } from './floor.ts';
 import { setupArLight } from './light.ts';
-import { PERF_FLAGS } from './perfFlags.ts';
 
 function sessionInit(overlay: HTMLElement): XRSessionInit {
   return {
     requiredFeatures: ['local', 'hit-test'],
-    optionalFeatures: [
-      ...(PERF_FLAGS.depth ? ['depth-sensing'] : []),
-      'dom-overlay',
-      ...(PERF_FLAGS.light ? ['light-estimation'] : []),
-      'anchors',
-    ],
+    optionalFeatures: ['depth-sensing', 'dom-overlay', 'light-estimation', 'anchors'],
     depthSensing: { usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] },
     domOverlay: { root: overlay },
   };
@@ -44,7 +38,8 @@ async function createArWorld(session: XRSession): Promise<World> {
   const features = session.enabledFeatures ?? [];
   console.info('[xr] enabled features:', features.join(', '));
 
-  const renderer = new WebGLRenderer({ antialias: PERF_FLAGS.antialias, alpha: true });
+  // No MSAA: it does not fit the S10's frame budget in AR.
+  const renderer = new WebGLRenderer({ antialias: false, alpha: true });
   document.body.append(renderer.domElement);
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local');

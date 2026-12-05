@@ -16,6 +16,7 @@
 - Same conventions as `~/starfury`: Vite + TypeScript, no UI framework, `base: './'`, vitest, all tunables in `src/tuning.ts`, Node scripts in `.ts` run directly by Node 24.
 - `npm run build` = typecheck + tests + vite build, and must pass before every commit.
 - Game logic reaches the world only through the session interface that both the WebXR session and the desktop simulation (`dev/sim.html`) implement. No game code checks which one it runs in.
+- The AR renderer runs without MSAA and asks light estimation for the light probe only, never a reflection cube map: either one makes the S10 view lag behind the phone's movement. Any new per-frame cost is checked on the S10 with `?debug` before it ships.
 - Comments state what the code does and the constraint it enforces, never history or reasoning.
 
 ## Docs

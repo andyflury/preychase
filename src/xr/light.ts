@@ -1,8 +1,6 @@
 import type { Scene, WebGLRenderer } from 'three';
 import { XREstimatedLight } from 'three/addons/webxr/XREstimatedLight.js';
 import { createFallbackLights } from '../render/lights.ts';
-import { LIGHT } from '../tuning.ts';
-import { PERF_FLAGS } from './perfFlags.ts';
 import type { LightStatus } from '../world/world.ts';
 
 /**
@@ -15,18 +13,17 @@ export function setupArLight(renderer: WebGLRenderer, scene: Scene, granted: boo
   scene.add(fallback);
   if (!granted) return status;
 
-  const estimated = new XREstimatedLight(renderer, LIGHT.environmentEstimation && PERF_FLAGS.environment);
+  // Light probe only, no reflection cube map: the cube map does not fit the S10's frame budget.
+  const estimated = new XREstimatedLight(renderer, false);
   estimated.addEventListener('estimationstart', () => {
     status.estimating = true;
     scene.remove(fallback);
     scene.add(estimated);
-    if (estimated.environment) scene.environment = estimated.environment;
   });
   estimated.addEventListener('estimationend', () => {
     status.estimating = false;
     scene.remove(estimated);
     scene.add(fallback);
-    scene.environment = null;
   });
   return status;
 }
