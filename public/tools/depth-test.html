@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AR Depth Test</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; background: #111; color: #eee; }
+  h1 { font-size: 22px; }
+  button { font-size: 20px; padding: 14px 22px; border-radius: 10px; border: 0; background: #2e7dd7; color: #fff; }
+  #log { margin-top: 16px; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
+  #overlay { position: fixed; inset: 0; pointer-events: none; display: none; }
+  #hud { position: absolute; left: 12px; right: 12px; bottom: 24px; background: rgba(0,0,0,.65);
+         color: #fff; padding: 12px; border-radius: 10px; font-size: 18px; white-space: pre-wrap; }
+  #cross { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; margin: -12px 0 0 -12px;
+           border: 3px solid #ff3b3b; border-radius: 50%; }
+  #exit { position: absolute; top: 16px; right: 16px; pointer-events: auto; font-size: 16px; padding: 8px 14px; background: #c33; }
+</style>
+</head>
+<body>
+<h1>AR Depth Test</h1>
+<p>Checks whether this phone provides WebXR depth data in Chrome. Tap the button, allow camera access, then point the red circle at furniture at different distances.</p>
+<button id="go">Start AR test</button>
+<div id="log"></div>
+
+<div id="overlay">
+  <div id="cross"></div>
+  <button id="exit">Exit</button>
+  <div id="hud">Starting…</div>
+</div>
+
+<script>
+const logEl = document.getElementById('log');
+const hud = document.getElementById('hud');
+const overlay = document.getElementById('overlay');
+const log = (m) => { logEl.textContent += m + '\n'; };
+
+(async () => {
+  log('User agent: ' + navigator.userAgent);
+  if (!navigator.xr) { log('❌ WebXR not available in this browser.'); return; }
+  const ar = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
+  log(ar ? '✅ immersive-ar supported (ARCore OK)' : '❌ immersive-ar NOT supported (no ARCore / Play Services for AR missing)');
+})();
+
+let session = null;
+
+document.getElementById('exit').onclick = () => session && session.end();
+
+document.getElementById('go').onclick = async () => {
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['local'],
+      optionalFeatures: ['depth-sensing', 'dom-overlay'],
+      depthSensing: {
+        usagePreference: ['cpu-optimized'],
+        dataFormatPreference: ['luminance-alpha', 'float32', 'unsigned-short']
+      },
+      domOverlay: { root: overlay }
+    });
+  } catch (e) {
+    log('❌ Could not start AR session: ' + e.message);
+    return;
+  }
+
+  overlay.style.display = 'block';
+  const feats = session.enabledFeatures ? Array.from(session.enabledFeatures) : null;
+  const hasDepth = feats ? feats.includes('depth-sensing') : 'unknown';
+  log('Enabled features: ' + (feats ? feats.join(', ') : 'n/a'));
+  log('Depth granted: ' + hasDepth);
+  try { log('Depth usage: ' + session.depthUsage + ', format: ' + session.depthDataFormat); } catch (e) {}
+
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2', { xrCompatible: true, alpha: true }) ||
+             canvas.getContext('webgl', { xrCompatible: true, alpha: true });
+  await session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+  const refSpace = await session.requestReferenceSpace('local');
+
+  let frames = 0, depthFrames = 0, min = Infinity, max = 0;
+
+  const onFrame = (t, frame) => {
+    session.requestAnimationFrame(onFrame);
+    const layer = session.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    const pose = frame.getViewerPose(refSpace);
+    if (!pose) { hud.textContent = 'Tracking… move the phone slowly.'; return; }
+    frames++;
+    let line;
+    try {
+      const d = frame.getDepthInformation ? frame.getDepthInformation(pose.views[0]) : null;
+      if (d) {
+        depthFrames++;
+        const m = d.getDepthInMeters(0.5, 0.5);
+        if (m > 0) { min = Math.min(min, m); max = Math.max(max, m); }
+        line = '✅ DEPTH WORKS\nCentre distance: ' + m.toFixed(2) + ' m\n' +
+               'Depth map: ' + d.width + '×' + d.height +
+               '\nSeen range: ' + (isFinite(min) ? min.toFixed(2) : '–') + '–' + max.toFixed(2) + ' m';
+      } else {
+        line = (hasDepth === false ? '❌ Depth not granted by device.\n' : '⏳ No depth data in this frame.\n') +
+               'Frames: ' + frames + ', with depth: ' + depthFrames;
+      }
+    } catch (e) {
+      line = '❌ Depth error: ' + e.message;
+    }
+    hud.textContent = line;
+  };
+  session.requestAnimationFrame(onFrame);
+
+  session.addEventListener('end', () => {
+    overlay.style.display = 'none';
+    log('Session ended. Frames: ' + frames + ', frames with depth: ' + depthFrames +
+        (isFinite(min) ? ', range ' + min.toFixed(2) + '–' + max.toFixed(2) + ' m' : ''));
+    log(depthFrames > 0 ? '\nRESULT: ✅ Depth sensing works on this device.' :
+                          '\nRESULT: ❌ No depth data — fallback design needed.');
+    session = null;
+  });
+};
+</script>
+</body>

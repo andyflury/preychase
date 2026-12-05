@@ -1,0 +1,209 @@
+:root {
+  color-scheme: light;
+  font: 18px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ink: #2b2118;
+  --accent: #e8742a;
+  --accent-dark: #b9541a;
+  --cream: #fff6e9;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+canvas {
+  display: block;
+}
+
+.icon,
+.icon svg {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+}
+
+/* Start screen */
+
+#start {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+  padding: 24px;
+  box-sizing: border-box;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 50% 30%, #ffe2b8 0, transparent 60%),
+    linear-gradient(180deg, #fff6e9 0%, #f6d8b0 100%);
+}
+
+#start[hidden] {
+  display: none;
+}
+
+.start-title {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 44px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.start-paw svg {
+  width: 96px;
+  height: 96px;
+  color: var(--accent);
+}
+
+.start-play {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 96px;
+  padding: 0 44px 0 32px;
+  border: 0;
+  border-radius: 48px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 36px;
+  font-weight: 800;
+  box-shadow: 0 8px 0 var(--accent-dark), 0 14px 30px rgba(120, 60, 10, 0.3);
+  cursor: pointer;
+}
+
+.start-play:active {
+  transform: translateY(6px);
+  box-shadow: 0 2px 0 var(--accent-dark), 0 6px 14px rgba(120, 60, 10, 0.3);
+}
+
+.start-play .icon,
+.start-play .icon svg {
+  width: 56px;
+  height: 56px;
+}
+
+.start-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  font-size: 22px;
+}
+
+.start-message .icon,
+.start-message .icon svg {
+  width: 88px;
+  height: 88px;
+  color: var(--accent-dark);
+}
+
+.start-message p {
+  margin: 8px 0 0;
+}
+
+.start-sim {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 0 28px;
+  border-radius: 32px;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 4px 14px rgba(120, 60, 10, 0.2);
+}
+
+.start-sim .icon,
+.start-sim .icon svg {
+  width: 32px;
+  height: 32px;
+}
+
+/* In-world HUD (the AR DOM overlay root) */
+
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  color: #fff;
+}
+
+#hud[hidden] {
+  display: none;
+}
+
+#hud button {
+  pointer-events: auto;
+}
+
+.hud-exit {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: 16px;
+  width: 64px;
+  height: 64px;
+  padding: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  cursor: pointer;
+}
+
+.hud-exit svg {
+  width: 100%;
+  height: 100%;
+}
+
+.hud-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  width: 120px;
+  height: 120px;
+  margin-left: -60px;
+  padding: 18px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.4);
+  animation: hud-bob 1.6s ease-in-out infinite;
+}
+
+.hud-prompt[hidden] {
+  display: none;
+}
+
+.hud-prompt svg {
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes hud-bob {
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.hud-debug {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  font: 12px/1.35 ui-monospace, monospace;
+}
