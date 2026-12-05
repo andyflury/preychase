@@ -1,6 +1,6 @@
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, Matrix4, RedFormat } from 'three';
 import { DEPTH } from '../tuning.ts';
-import type { DepthOcclusion, DepthStatus } from '../world/world.ts';
+import type { DepthOcclusion, DepthSnapshot, DepthStatus } from '../world/world.ts';
 import type { XrFrameHook } from './floor.ts';
 
 /** Raw depth samples as the session delivers them: 16-bit for 'luminance-alpha' and 'unsigned-short', 32-bit for 'float32'. */
@@ -60,18 +60,41 @@ function createTexture(width: number, height: number): DataTexture {
 }
 
 /**
- * The depth map behind DepthOcclusion: converts raw depth to metres, smooths it with a 3×3 median on the CPU
+ * The depth map behind DepthOcclusion and DepthSnapshot: converts raw depth to metres, smooths it with a 3×3 median on the CPU
  * and uploads it as a half-float single-channel texture. Row 0 of the raw data is texture coordinate v = 0.
  */
-export class DepthMap {
+export class DepthMap implements DepthSnapshot {
   readonly occlusion: DepthOcclusion = { map: { value: createTexture(1, 1) }, uvFromView: { value: new Matrix4() }, valid: { value: false } };
+  readonly projection = new Matrix4();
+  readonly cameraWorld = new Matrix4();
   width = 0;
   height = 0;
-  private metres = new Float32Array(0);
-  private smoothed = new Float32Array(0);
+  version = 0;
+  /** Smoothed metres. */
+  metres = new Float32Array(0);
+  private unsmoothed = new Float32Array(0);
 
-  /** Takes one depth map; `normDepthBufferFromNormView` is a column-major 4×4 matrix. */
-  update(raw: RawDepth, rawValueToMeters: number, width: number, height: number, normDepthBufferFromNormView: ArrayLike<number>): void {
+  get valid(): boolean {
+    return this.occlusion.valid.value;
+  }
+
+  get uvFromView(): Matrix4 {
+    return this.occlusion.uvFromView.value;
+  }
+
+  /**
+   * Takes one depth map with the view it was captured from. Matrices are column-major 4×4: `normDepthBufferFromNormView`,
+   * the view's `projection` and its camera's world matrix `cameraWorld`.
+   */
+  update(
+    raw: RawDepth,
+    rawValueToMeters: number,
+    width: number,
+    height: number,
+    normDepthBufferFromNormView: ArrayLike<number>,
+    projection: ArrayLike<number>,
+    cameraWorld: ArrayLike<number>,
+  ): void {
     let texture = this.occlusion.map.value as DataTexture;
     if (width !== this.width || height !== this.height) {
       texture.dispose();
@@ -79,15 +102,18 @@ export class DepthMap {
       this.occlusion.map.value = texture;
       this.width = width;
       this.height = height;
+      this.unsmoothed = new Float32Array(width * height);
       this.metres = new Float32Array(width * height);
-      this.smoothed = new Float32Array(width * height);
     }
-    metresFromRaw(raw, rawValueToMeters, this.metres);
-    median3x3(this.metres, width, height, this.smoothed);
+    metresFromRaw(raw, rawValueToMeters, this.unsmoothed);
+    median3x3(this.unsmoothed, width, height, this.metres);
     const half = texture.image.data as Uint16Array;
-    for (let i = 0; i < half.length; i++) half[i] = DataUtils.toHalfFloat(this.smoothed[i]!);
+    for (let i = 0; i < half.length; i++) half[i] = DataUtils.toHalfFloat(this.metres[i]!);
     texture.needsUpdate = true;
     this.occlusion.uvFromView.value.fromArray(normDepthBufferFromNormView);
+    this.projection.fromArray(projection);
+    this.cameraWorld.fromArray(cameraWorld);
+    this.version++;
     this.occlusion.valid.value = true;
   }
 
@@ -112,13 +138,13 @@ export function trackXrDepth(space: XRReferenceSpace, onXrFrame: XrFrameHook, ma
     const view = frame.getViewerPose(space)?.views[0];
     const info = view ? frame.getDepthInformation?.(view) : null;
     const now = performance.now();
-    if (!info) {
+    if (!view || !info) {
       if (now - lastUpdate > DEPTH.maxAgeSeconds * 1000) map.invalidate();
       return;
     }
     lastUpdate = now;
     const raw = float ? new Float32Array(info.data) : new Uint16Array(info.data);
-    map.update(raw, info.rawValueToMeters, info.width, info.height, info.normDepthBufferFromNormView.matrix);
+    map.update(raw, info.rawValueToMeters, info.width, info.height, info.normDepthBufferFromNormView.matrix, view.projectionMatrix, view.transform.matrix);
     status.width = info.width;
     status.height = info.height;
   });

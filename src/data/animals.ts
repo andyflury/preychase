@@ -1,6 +1,6 @@
 import data from './animals.json';
 
-export type AnimationRole = 'idle' | 'walk' | 'run' | 'happy';
+export type AnimationRole = 'idle' | 'idle2' | 'sniff' | 'eat' | 'walk' | 'run' | 'hop' | 'happy';
 export type Habitat = 'indoor' | 'garden';
 
 /** One animal of `animals.json`. Paths are relative to the site root. */
@@ -13,6 +13,8 @@ export interface AnimalDef {
   heightM: number;
   /** Clip name in the model for each role. */
   animations: Record<AnimationRole, string>;
+  /** Ground speed in metres per second that the walk and run clips show at playback rate 1, at heightM. */
+  clipSpeeds: { walk: number; run: number };
   sounds: string[];
   behaviour: {
     skittish: boolean;

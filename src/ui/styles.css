@@ -231,3 +231,12 @@ canvas {
   background: #fff;
   color: #000;
 }
+
+.hud-minimap canvas {
+  display: block;
+  border-radius: 4px;
+}
+
+.hud-minimap div {
+  margin-top: 2px;
+}

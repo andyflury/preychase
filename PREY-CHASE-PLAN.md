@@ -2,7 +2,7 @@
 
 AR browser game for a 7-year-old: virtual animals roam the real apartment or garden, hide behind real objects, and must be found and caught by tapping. Runs in Chrome on Android via WebXR. Hosted on GitHub Pages.
 
-Status: M0–M2 done and checked on the S10; next is M3. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
+Status: M0–M2 done and checked on the S10; M3 built, awaiting the S10 check. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
 
 ---
 
@@ -94,7 +94,7 @@ Sound does most of the work for a 7-year-old.
 - **Hosting**: GitHub Pages via GitHub Actions (build on push to `main`).
 - **Persistence**: `localStorage` (album, settings).
 - **Voice**: pre-generated MP3s (script in repo, run locally with API key — key never committed or shipped).
-- **Desktop simulation**: `dev/sim.html` runs the game without WebXR in a virtual room (floor, walls, a sofa with free floor behind it, a table) with a free camera. The room stands in for the camera image: it is drawn first and its depth buffer cleared, so it hides animals only through the depth map, as real objects do in AR. `sim/simDepth.ts` renders the room's planar depth into a 160×90 float target from a depth camera that is landscape and turned a quarter about the view axis when the view is portrait, reads it back asynchronously whenever the view has moved, and feeds it through the same depth source as device depth, with the matching `normDepthBufferFromNormView`. The floor is y = 0 without calibration, the light is fixed, and a mouse click that doesn't drag is a tap. Game logic (floor map, hiding, behaviour, catching, hints) is developed and checked there; the S10 confirms the real AR parts.
+- **Desktop simulation**: `dev/sim.html` runs the game without WebXR in a virtual flat with a free camera: a living room (sofa with free floor behind it, table, tall shelf against a wall, free-standing sideboard, armchair) and, through a doorway, a side room (wardrobe, chest). The room stands in for the camera image: it is drawn first and its depth buffer cleared, so it hides animals only through the depth map, as real objects do in AR. `sim/simDepth.ts` renders the room's planar depth into a 160×90 float target from a depth camera that is landscape and turned a quarter about the view axis when the view is portrait, reads it back asynchronously whenever the view has moved, and feeds it through the same depth source as device depth, with the matching `normDepthBufferFromNormView`. The depth map carries the view camera's projection and world matrix at render time, so the simulation's floor map comes only from its synthetic depth through the same path as on the device. The floor is y = 0 without calibration, the light is fixed, and a mouse click that doesn't drag is a tap. `?speed=n` multiplies the dt the game's frame callbacks get (timers, movement, animation), not the camera. `window.__sim` (turn, look, move, tap, object, pose) drives the camera and reads object positions for scripted checks such as Playwright; game code never uses it. Game logic (floor map, hiding, behaviour, catching, hints) is developed and checked there; the S10 confirms the real AR parts.
 
 ---
 
@@ -103,7 +103,7 @@ Sound does most of the work for a 7-year-old.
 ### 4.1 AR session & floor
 - On start, request `immersive-ar`. Check `session.enabledFeatures` for `depth-sensing` → set `occlusionMode = 'depth' | 'fallback'`.
 - Floor calibration: hit-test from viewer; once a stable hit is held ~1 s, set `floorY`. Animals walk on `y = floorY`. Re-calibrate button in settings.
-- Floor scan: after calibration the player turns once on the spot ("Dreh dich einmal langsam um") while the floor map (§4.3) fills; play starts when enough free floor around the player is known.
+- Floor scan: after calibration the HUD shows a circular-arrow icon (the voice line "Dreh dich einmal langsam um" comes with M6) and the player turns once on the spot while the floor map (§4.3) fills. The scan ends when the camera's heading has covered at least 300° (36 bins of 10°) and at least 4 m² of free floor is known, or after 40 game seconds with whatever is known (`SCAN` in `tuning.ts`). Then the first animal spawns. The floor map keeps learning for the rest of the game.
 - Garden: same approach; accept minor ground unevenness. Optionally re-sample hit-test under each animal every ~0.5 s to follow slopes (stretch goal).
 
 ### 4.2 Depth occlusion (the core effect)
@@ -115,18 +115,35 @@ Chrome on Android gives **CPU-optimised** depth (S10: `luminance-alpha`, 160×90
 - **Debug overlay**: with `?debug`, the "Tiefe" switch in the debug panel lays the depth map over the view in false colour (near red → far blue, no data clear) through the same mapping, to check that it lines up with the real furniture.
 
 ### 4.3 Floor map & hiding-spot selection
-The game has no room mesh. It builds a coarse 2D floor map from the depth data instead, and that map decides where animals may spawn, walk and hide.
+The game has no room mesh. It builds a coarse 2D floor map from the depth data instead, and that map decides where animals may spawn, walk and hide. All numbers below are in `tuning.ts` (`FLOOR_MAP`, `HIDING`, `ESCAPE`, `SPAWN`, `BEHAVIOUR`, `MOVE`).
 
-**Floor map** (`game/floorMap.ts`)
-- A 2D grid on the floor plane, 10 cm cells, centred on the start position, radius = play radius (indoor ~6 m, garden ~12 m).
-- Each frame, a subsample of the 160×90 depth pixels is unprojected to world points (via the view's projection/transform and `normDepthBufferFromNormView`). A point within ±5 cm of `floorY` votes its cell *free floor*; a point 10 cm–1.5 m above the floor votes its cell *obstacle*. Cells with no votes stay *unknown*. Votes decay slowly so moved furniture and people get corrected.
-- Depth readings beyond 8 m are ignored (noise; the test saw spurious 23 m readings).
-- In fallback mode the floor map is filled from the virtual props and the hit-test floor points instead of depth.
-- Debug overlay: the grid in false colour (free / obstacle / unknown).
+**Depth for game logic** (`world/depthPoints.ts`)
+- `world.depthMap` is the CPU side of the depth source (§4.2), the same object in AR and in the simulation: the smoothed metres, the map size, `normDepthBufferFromNormView`, a version that grows with every map, and the projection matrix and camera world matrix of the view the map was captured with (AR: the `XRView` of that frame; simulation: the view camera when the depth was rendered).
+- `unprojectDepthPixel`: pixel centre → normalized view coordinates through the inverse of the affine `normDepthBufferFromNormView` → NDC → a ray of the captured view through the inverse projection, scaled so its planar depth equals the reading → world through the camera matrix. Pixels without data give nothing.
+- `realDepthAt`: projects a world point into the captured view (null when behind the camera or outside the view), maps it to the depth map with the same CPU twin the occlusion shader mirrors, and returns the reading at the nearest pixel together with the point's own planar depth. Real depth nearer than the point means something real stands in front of it.
 
-**Movement**: animals spawn only on free cells and move only along paths of free cells (grid A* or straight segments checked cell by cell). That keeps them out of walls and furniture, and out of the neighbour's flat.
+**Floor map** (`game/floorMap.ts`, fed by `game/floorScan.ts`)
+- A square grid on the floor plane, 10 cm cells, centred on the calibration point, radius 6 m indoors (12 m garden value, used from M7).
+- Voting: at most every 0.1 game seconds and only on a depth map it has not seen, every 4th pixel across and every 3rd down is unprojected (about 1,200 points; the start pixel cycles so every pixel takes its turn). Points farther than 4.5 m from the camera (garden 8 m) don't vote: far floor is too noisy. A point within 3 cm + 1.5 cm per metre of distance of `floorY` votes its cell free; a point between 10 cm (and at least 3 cm above that floor tolerance) and 1.5 m above the floor votes obstacle; everything else is ignored.
+- A pass adds one vote per cell it saw: obstacle where any of its points voted obstacle (obstacle beats floor in the same cell), otherwise free, and a free-only vote also removes 0.2 of the cell's obstacle evidence, so a moved chair or a person who walked away is corrected within about two seconds of looking at the spot. Evidence is capped at 6 and decays with a time constant of 600 s, so the map outlasts the views that built it. Obstacle evidence ≥ 1.5 makes a cell an obstacle; otherwise free evidence ≥ 1.5 makes it free; otherwise it is unknown.
+- Walkable: free and no obstacle cell within the animal's clearance (half its width + 8 cm). Unknown is never walkable. Floor the camera has not seen, such as the strip behind a sofa seen only from the front, stays unknown until the player has looked at it from another position.
+- Paths: a Dijkstra flood over walkable cells, 8-connected without cutting corners, bounded by a path length. Every decision picks among many destinations, so one flood gives reachability and path length for all candidates at once, and the chosen cell's path follows the flood's parents. String pulling then keeps, from each kept point, the farthest later cell centre reachable in a straight walkable line (grid traversal of the segment). The same traversal answers whether a line of sight crosses an obstacle cell. Random walkable cells in a ring around a point come from `sampleRing`.
+- Pathfinding and hiding evaluation run only on decisions, never every frame.
+- Fallback mode (§4.4, M9, not built yet): the map is to be filled from the virtual props and the hit-test floor points instead of depth.
 
-**Hiding spots**: a free cell P is a hiding spot when, from the current camera position, the line of sight to P (at the animal's body height ~0.2–0.5 m) crosses an obstacle cell, or when the live depth map at P's screen position reads nearer than `distance(camera, P) - margin`. The Hide state samples ~20 free cells within 1–3 m of the animal, scores them (hidden = high, far from player = medium, in front of the camera but hidden = best) and walks there. Free cells currently out of view count as "unknown, out of sight", which is also a fine place to hide.
+**Hiding spots** (`game/hiding.ts`, decisions in `game/prey.ts`)
+- Candidates: about 20 random walkable cells 1–3 m from the animal, plus the remembered cells that recently tested hidden (up to 8, for 120 game seconds), kept when the flood reaches them with a path of 0.5–6 m.
+- Cover of a candidate from the player's current camera, tested at three heights from 0.15 m up to the animal's height: **hidden** when every probe inside the depth view reads real depth more than 0.15 m nearer than itself (score 3); **out of view** when no probe is inside the view (2); **blocked** when the floor-map line of sight from the camera crosses an obstacle cell (2); **visible** otherwise (0, plus 1.5 × the share of hidden probes). Each metre from the player adds 0.15, each metre of path subtracts 0.1, and spots nearer the player than 1.2 m are never chosen. The best score wins.
+
+**Behaviour** (`game/behaviour.ts`: pure state machine on game time; `game/prey.ts`: where to go)
+- **Wander**: walks of 0.5–2 m to reachable walkable cells, pauses of 1.5–4 s with idle, second idle, sniffing (head low) or eating clips; after 6–12 s it hides. If no hiding spot exists it keeps wandering.
+- **Hide**: walks to the chosen spot and idles there. Every 2 s it checks its cover; plainly visible (no probe hidden, not out of view, line of sight free) with the player farther than 2.5 m sends it to a new spot. After 15–25 s at the spot it wanders again.
+- **Restless** from 70 % of `escapeSeconds`: walks 1.5× faster, idles at 1.8× clip speed, hops every 2–4 s, and moves to a new hiding spot every 6–10 s.
+- **Escape** at 100 %: runs at run speed to the reached cell (path up to 12 m) that scores best on out of the camera's view (+5), distance from the player (+1 per metre) and run length (+0.3 per metre), then fades out over 1 s through the material opacity.
+- Movement follows the smoothed path exactly; the body turns towards the next waypoint at up to 5 rad/s and slows to 20 % while facing more than 90° away. Walk and run clips play at ground speed divided by the speed the clip shows at rate 1 (`clipSpeeds` in the manifest, measured from the feet of each model), clamped to 0.5–2×. Attack and death clips are never mapped.
+- **Spawning**: on a walkable cell 1.5–6 m from the player that is out of the camera's view at every probe height; else any walkable cell; else 1.5 m in front of the player. After an escape the next animal spawns 5–10 s later.
+
+**Debug** (`?debug`): a top-down minimap in the debug panel, −z up: free green, obstacle red, unknown clear, the player with heading, the animal, its remaining path and the last hiding candidates coloured by score from blue (low) to yellow (high), with the behaviour state, the chosen spot's cover and the escape timer. It redraws at most every 0.2 s. The panel also shows the game's own CPU time per frame (average and worst). A tap on the floor moves the animal to the nearest walkable cell (within 1 m), which counts as arriving at its current goal.
 
 ### 4.4 Fallback mode (no depth: Galaxy Tab S3)
 - Used whenever `depth-sensing` isn't granted. The Galaxy Tab S3 has ARCore but no Depth API, so it always plays in this mode.
@@ -220,16 +237,22 @@ preychase/
    ├─ render/occlusionMaterial.ts
    ├─ render/depthOverlay.ts  (debug false-colour depth)
    ├─ render/shadows.ts
-   ├─ game/game.ts          (loop, spawning, scoring)
-   ├─ game/animal.ts        (entity, state machine, animation)
+   ├─ world/world.ts        (the World interface both sessions implement)
+   ├─ world/depthPoints.ts  (depth pixel → world point, real depth at a world point)
+   ├─ game/game.ts          (loop, floor scan, spawning, scoring)
+   ├─ game/animal.ts        (body: model, clips, path following, fade)
+   ├─ game/behaviour.ts     (state machine)
+   ├─ game/prey.ts          (where to wander, hide, escape and spawn)
    ├─ game/floorMap.ts      (free/obstacle grid, paths)
+   ├─ game/floorScan.ts     (depth votes, heading coverage)
    ├─ game/hiding.ts        (hiding-spot scoring)
    ├─ game/hints.ts         (audio cadence, edge arrow)
    ├─ game/catch.ts
    ├─ game/fallbackProps.ts
    ├─ audio/audio.ts        (unlock, voice queue, positional)
    ├─ audio/lines.json
-   ├─ ui/overlay.ts         (DOM overlay HUD)
+   ├─ ui/hud.ts             (DOM overlay HUD, debug panel)
+   ├─ ui/minimap.ts         (debug floor-map view)
    ├─ ui/startScreen.ts
    ├─ ui/album.ts
    ├─ data/animals.json

@@ -28,8 +28,10 @@ describe('animal manifest', () => {
         expect(existsSync(model), animal.model).toBe(true);
       });
 
-      it('has a positive height', () => {
+      it('has a positive height and clip speeds', () => {
         expect(animal.heightM).toBeGreaterThan(0);
+        expect(animal.clipSpeeds.walk).toBeGreaterThan(0);
+        expect(animal.clipSpeeds.run).toBeGreaterThan(animal.clipSpeeds.walk);
       });
 
       it('maps only clips the model has, never attack or death', async () => {

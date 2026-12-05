@@ -105,6 +105,7 @@ async function createArWorld(session: XRSession): Promise<World> {
     renderer,
     depth,
     occlusion: depthMap.occlusion,
+    depthMap,
     light,
     ended,
     onFrame: (callback) => void callbacks.push(callback),

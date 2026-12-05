@@ -72,7 +72,8 @@ const _z = new Vector3(0, 0, 1);
 
 /**
  * The simulation's depth sensor: renders the planar depth of `room` as seen from the view camera into a small float target,
- * reads it back asynchronously and feeds it to `map` as 'float32' raw depth, the same path as device depth.
+ * reads it back asynchronously and feeds it to `map` as 'float32' raw depth with the view camera's matrices at render time,
+ * the same path as device depth.
  * Renders again only when the view has moved and no readback is pending.
  */
 export class SimDepthSensor {
@@ -135,7 +136,7 @@ export class SimDepthSensor {
       .then(() => {
         if (this.disposed) return;
         for (let i = 0; i < this.raw.length; i++) this.raw[i] = this.pixels[i * 4]!;
-        this.map.update(this.raw, 1, this.width, this.height, layout.uvFromView.elements);
+        this.map.update(this.raw, 1, this.width, this.height, layout.uvFromView.elements, this.lastProjection.elements, this.lastView.elements);
       })
       .finally(() => (this.pending = false));
   }

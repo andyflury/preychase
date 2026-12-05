@@ -2,7 +2,7 @@
 
 **Play it: <https://andyflury.github.io/preychase/>**
 
-An AR browser game for a 7-year-old: virtual animals stand on the real floor of the apartment or garden. It runs in Chrome on Android through WebXR `immersive-ar`. Today the game calibrates the floor by hit-test and sets an idling fox on it 1.5 m in front of the player, lit by the session's light estimate and grounded by a soft contact shadow. Real objects nearer than the fox hide it through the phone's depth sensing, with soft edges. The full concept and milestone plan is `PREY-CHASE-PLAN.md`.
+An AR browser game for a 7-year-old: virtual animals stand on the real floor of the apartment or garden. It runs in Chrome on Android through WebXR `immersive-ar`. Today the game calibrates the floor by hit-test, then the player turns once on the spot while the game builds a floor map from the phone's depth sensing. A fox appears out of view on free floor, wanders, hides behind real furniture, turns restless, runs off and fades out when nobody finds it, and comes back a few seconds later. It is lit by the session's light estimate and grounded by a soft contact shadow; real objects nearer than the fox hide it with soft edges. Catching is not built yet. The full concept and milestone plan is `PREY-CHASE-PLAN.md`.
 
 ## Run
 
@@ -11,13 +11,14 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` on the phone (for example through `adb reverse tcp:5173 tcp:5173`, as localhost counts as secure) and tap Spielen, then point the phone at the floor until the ring fills. A browser without `immersive-ar` shows a link to the desktop simulation instead. Every push to `main` builds the site and deploys it to GitHub Pages (`.github/workflows/pages.yml`).
+Open `http://localhost:5173` on the phone (for example through `adb reverse tcp:5173 tcp:5173`, as localhost counts as secure) and tap Spielen, point the phone at the floor until the ring fills, then turn once on the spot while the circular-arrow icon shows. A browser without `immersive-ar` shows a link to the desktop simulation instead. Every push to `main` builds the site and deploys it to GitHub Pages (`.github/workflows/pages.yml`).
 
 ## Pages for checking
 
-- `/dev/sim.html` runs the same game in a virtual room on the desktop: drag to look, WASD or arrow keys to walk. The floor is y = 0 and the light is fixed. The room hides the fox through a depth map rendered from it, the same way real furniture does on the phone; there is free floor behind the sofa.
+- `/dev/sim.html` runs the same game in a virtual flat on the desktop: drag to look, WASD or arrow keys to walk. A living room with sofa (free floor behind it), table, shelf, sideboard and armchair opens through a doorway into a side room. The floor is y = 0 and the light is fixed. The flat hides the fox through a depth map rendered from it, and the floor map is built from that depth map, the same way as on the phone. The floor scan starts at once: drag or walk a full turn. Floor behind furniture becomes walkable only after the camera has seen it, so walk around to open up hiding spots behind the sofa.
+- `?speed=4` in the simulation runs the game's clock four times as fast (timers, movement, animation), for checking the escape timer. `window.__sim` turns, points and moves the camera, taps a world point and reads object positions, for scripted checks with Playwright.
 - `/tools/depth-test.html` checks whether the phone provides WebXR depth data.
-- `?debug` on either game page shows fps with the average and worst frame time, the depth source (usage, format, map size, "(none)" while no current depth map exists), light estimation and the calibrated floor height. The "Tiefe" switch lays the depth map over the view in false colour (near red, far blue, no data clear) to check that it lines up with the real furniture. A tap on the floor (a click in the simulation) moves the fox there, facing the player, for example behind the sofa.
+- `?debug` on either game page shows fps with the average and worst frame time, the depth source (usage, format, map size, "(none)" while no current depth map exists), light estimation, the calibrated floor height and the game's own CPU time per frame. The "Tiefe" switch lays the depth map over the view in false colour (near red, far blue, no data clear) to check that it lines up with the real furniture. Below it a minimap shows the floor map from above (free green, obstacle red, unknown clear) with the player, the fox, its path, the last hiding candidates (blue low score, yellow high) and the fox's state, its spot's cover and escape timer; during the scan it shows the turned angle and the known free area. A tap on the floor (a click in the simulation) puts the fox on the nearest walkable cell, facing the player, and its behaviour carries on from there.
 
 Every tunable number is in `src/tuning.ts`.
 

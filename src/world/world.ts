@@ -35,6 +35,28 @@ export interface DepthOcclusion {
   readonly valid: IUniform<boolean>;
 }
 
+/**
+ * CPU copy of the latest depth map with the view it was captured from, for game logic.
+ * Same conventions as DepthOcclusion; the arrays and matrices change in place with every new map.
+ */
+export interface DepthSnapshot {
+  /** False while no current depth map exists; then nothing else here is meaningful. */
+  readonly valid: boolean;
+  /** Grows by one with every new map. */
+  readonly version: number;
+  /** Size of the map in pixels. */
+  readonly width: number;
+  readonly height: number;
+  /** Smoothed planar depth in metres, row-major, row 0 first; DEPTH.farMeters where there is no data. */
+  readonly metres: Float32Array;
+  /** Normalized view coordinates (x, y, 0, 1) to normalized depth-buffer coordinates. */
+  readonly uvFromView: Matrix4;
+  /** Projection matrix of the view the map belongs to. */
+  readonly projection: Matrix4;
+  /** World matrix of that view's camera at capture time. */
+  readonly cameraWorld: Matrix4;
+}
+
 /** What the session knows about the room's light. */
 export interface LightStatus {
   /** The session provides light estimates. */
@@ -64,6 +86,7 @@ export interface World {
   calibrateFloor(): Promise<FloorCalibration>;
   readonly depth: DepthStatus;
   readonly occlusion: DepthOcclusion;
+  readonly depthMap: DepthSnapshot;
   readonly light: LightStatus;
   /** Ends the session and releases the renderer. */
   end(): void;

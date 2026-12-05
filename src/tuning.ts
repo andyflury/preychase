@@ -20,10 +20,151 @@ export const RETICLE = {
   opacity: 0.9,
 };
 
-/** Where the first animal appears. */
+/** Where an animal appears when the floor map has no walkable cell. */
 export const PLACEMENT = {
   /** Distance in front of the player along the camera's horizontal forward, metres. */
   distance: 1.5,
+};
+
+/** Floor map built from depth points. Distances metres, times seconds. */
+export const FLOOR_MAP = {
+  /** Edge length of a grid cell. */
+  cellSize: 0.1,
+  /** Radius of the map around the calibration point, indoors and in the garden. */
+  radiusIndoor: 6,
+  radiusGarden: 12,
+  /** Game seconds between vote passes; a pass runs only on a depth map it has not seen. */
+  voteInterval: 0.1,
+  /** Every n-th depth pixel along x and along y votes in a pass; the start pixel cycles so every pixel takes its turn. */
+  voteStride: [4, 3] as const,
+  /** Depth points farther from the camera than this don't vote, indoors and in the garden. */
+  maxRangeIndoor: 4.5,
+  maxRangeGarden: 8,
+  /** A point within floorTolerance + floorTolerancePerMetre × its distance from the camera of the floor height votes its cell free. */
+  floorTolerance: 0.03,
+  floorTolerancePerMetre: 0.015,
+  /** A point between obstacleMinHeight and obstacleMaxHeight above the floor votes its cell obstacle, if also obstacleGap above the floor tolerance. */
+  obstacleMinHeight: 0.1,
+  obstacleMaxHeight: 1.5,
+  obstacleGap: 0.03,
+  /** A pass adds one vote per cell it saw: obstacle where any point voted obstacle, else free. Evidence is capped at this. */
+  maxEvidence: 6,
+  /** Time constant of the exponential decay of all evidence. */
+  decaySeconds: 600,
+  /** Obstacle evidence a pass removes from a cell where it saw only floor. */
+  freeErodesObstacle: 0.2,
+  /** Evidence that makes a cell an obstacle, or free; obstacle wins. */
+  obstacleVotes: 1.5,
+  freeVotes: 1.5,
+  /** Walkable cells keep at least half the animal's width plus this from every obstacle cell. */
+  clearanceMargin: 0.08,
+};
+
+/** Floor scan after calibration: the player turns once while the floor map fills. */
+export const SCAN = {
+  /** Camera heading coverage that ends the scan, degrees. */
+  coverageDegrees: 300,
+  /** Heading bins of the coverage; a bin counts once the camera faced it. */
+  bins: 36,
+  /** Free floor that must be known to end the scan, square metres. */
+  minFreeArea: 4,
+  /** Game seconds after which play starts with whatever is known. */
+  timeoutSeconds: 40,
+};
+
+/** Spawning on the floor map. Distances metres, times seconds. */
+export const SPAWN = {
+  /** Distance of a spawn cell from the player. */
+  ringMin: 1.5,
+  ringMax: 6,
+  /** Walkable cells tried for an out-of-view spawn. */
+  samples: 40,
+  /** Pause after an escape before the next animal, game seconds. */
+  respawnSeconds: [5, 10] as const,
+};
+
+/** Hiding-spot choice. Distances metres. */
+export const HIDING = {
+  /** Walkable cells sampled around the animal. */
+  candidates: 20,
+  ringMin: 1,
+  ringMax: 3,
+  /** Longest path to a hiding spot, and the shortest: a new spot is always somewhere else. */
+  maxPath: 6,
+  minPath: 0.5,
+  /** Spots nearer the player than this are never chosen. */
+  minPlayerDistance: 1.2,
+  /** Heights tested at a spot: evenly from probeLow up to the animal's height. */
+  probeLow: 0.15,
+  probes: 3,
+  /** Real depth must read this much nearer than a probe point for something real to hide it. */
+  margin: 0.15,
+  /** Scores per cover: hidden in view by real depth, out of the camera's view, floor-map line of sight blocked, visible. */
+  scoreHidden: 3,
+  scoreOutOfView: 2,
+  scoreBlocked: 2,
+  scoreVisible: 0,
+  /** Added for the share of in-view probes that real depth hides, when not fully hidden. */
+  scorePartial: 1.5,
+  /** Added per metre between spot and player. */
+  distanceBonus: 0.15,
+  /** Subtracted per metre of path. */
+  pathPenalty: 0.1,
+  /** Spots that tested hidden are kept as extra candidates: how many, and for how many game seconds. */
+  memorySize: 8,
+  memorySeconds: 120,
+};
+
+/** Escape run. Distances metres. */
+export const ESCAPE = {
+  /** Longest path searched. */
+  maxPath: 12,
+  /** Reached cells scored for the escape target. */
+  samples: 60,
+  /** Added when the target is out of the camera's view; distance from the player adds one per metre. */
+  outOfViewBonus: 5,
+  /** Added per metre of path. */
+  pathBonus: 0.3,
+  /** Fade-out at the end of the run, game seconds. */
+  fadeSeconds: 1,
+};
+
+/** Animal behaviour timing. Game seconds; [min, max] pairs are drawn uniformly. */
+export const BEHAVIOUR = {
+  /** Time in Wander before the animal hides. */
+  wanderSeconds: [6, 12] as const,
+  /** Length of one wander walk, metres. */
+  wanderStep: [0.5, 2] as const,
+  /** Pause between wander walks. */
+  pauseSeconds: [1.5, 4] as const,
+  /** Chance that a pause eats or sniffs instead of idling. */
+  eatChance: 0.2,
+  sniffChance: 0.3,
+  /** Time spent at a hiding spot before wandering again. */
+  hideStaySeconds: [15, 25] as const,
+  /** Interval of the exposure check at a hiding spot. */
+  hideCheckSeconds: 2,
+  /** A hidden animal that is plainly visible moves on only when the player is farther than this, metres. */
+  exposedPlayerDistance: 2.5,
+  /** Share of escapeSeconds after which the animal turns restless. */
+  restlessShare: 0.7,
+  /** Restless: walking speed factor, idle clip speed, interval between relocations, interval between hops, length of one hop. */
+  restlessSpeedScale: 1.5,
+  restlessIdleTimeScale: 1.8,
+  restlessRelocateSeconds: [6, 10] as const,
+  hopSeconds: [2, 4] as const,
+  hopDuration: 1.2,
+};
+
+/** Walking along a path. */
+export const MOVE = {
+  /** Fastest turn of the body, radians per second. */
+  turnRate: 5,
+  /** Ground speed falls to this share while the body faces more than 90° away from the path. */
+  cornerSpeedShare: 0.2,
+  /** Bounds of the walk and run clip speed relative to their natural speed. */
+  clipRateMin: 0.5,
+  clipRateMax: 2,
 };
 
 /** Soft blob shadow under each animal. */
@@ -80,6 +221,8 @@ export const SIM = {
   tapSlop: 6,
   /** Size of the synthetic depth map in pixels, landscape like the device's. */
   depthMapSize: [160, 90] as const,
+  /** Turn rate of window.__sim.turn when no duration is given, degrees per second. */
+  scriptTurnRate: 45,
 };
 
 /** Real-world depth map. Distances metres. */
@@ -111,4 +254,8 @@ export const DEBUG = {
   /** Depth shown warmest and coolest by the overlay, metres. */
   depthOverlayNear: 0.5,
   depthOverlayFar: 5,
+  /** Seconds between minimap redraws. */
+  minimapRefreshSeconds: 0.2,
+  /** Minimap edge in CSS pixels. */
+  minimapSize: 180,
 };

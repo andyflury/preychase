@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Raycaster, Scene, Vector2, WebGLRenderer } from 'three';
+import { MathUtils, PerspectiveCamera, Ray, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three';
 import { createFallbackLights } from '../render/lights.ts';
 import { PLACEMENT, RENDER, SIM } from '../tuning.ts';
 import { pointInFront } from '../world/placement.ts';
@@ -8,12 +8,28 @@ import { attachFreeCamera } from './controls.ts';
 import { createRoom } from './room.ts';
 import { SimDepthSensor } from './simDepth.ts';
 
+/** Camera control for scripted checks (Playwright), installed as window.__sim. Angles in degrees; positive yaw turns left. */
+export interface SimHook {
+  /** Turns the view about the vertical axis by `degrees` over `seconds` (default at SIM.scriptTurnRate); resolves when done. */
+  turn(degrees: number, seconds?: number): Promise<void>;
+  /** Sets the view's yaw and pitch. */
+  look(yaw: number, pitch: number): void;
+  /** Puts the eye above floor point (x, z). */
+  move(x: number, z: number): void;
+  pose(): { x: number; z: number; yaw: number; pitch: number };
+  /** Taps the view where world point (x, y, z) appears, as a click there would. */
+  tap(x: number, y: number, z: number): void;
+  /** World position of the named object in the game scene and whether it is visible; null when there is none. */
+  object(name: string): { x: number; y: number; z: number; visible: boolean } | null;
+}
+
 /**
- * The desktop simulation as the game's World: a virtual room, a free camera at child eye height, fixed light, floor at y = 0.
+ * The desktop simulation as the game's World: a virtual flat, a free camera at child eye height, fixed light, floor at y = 0.
  * The room stands in for the camera image: it is drawn first and its depth buffer cleared, so it hides animals only through
- * the depth map that SimDepthSensor renders from it, as real objects do in AR.
+ * the depth map that SimDepthSensor renders from it, as real objects do in AR. ?speed=n multiplies the dt that frame callbacks get.
  */
 export function createSimWorld(container: HTMLElement): World {
+  const speed = Number(new URLSearchParams(location.search).get('speed')) || 1;
   const renderer = new WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, RENDER.pixelRatioCap));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -55,14 +71,59 @@ export function createSimWorld(container: HTMLElement): World {
     for (const callback of tapCallbacks) callback(raycaster.ray.clone());
   });
 
+  let turnLeft = 0;
+  let turnRate = 0;
+  let turnDone: (() => void) | null = null;
+  const hook: SimHook = {
+    turn: (degrees, seconds = Math.abs(degrees) / SIM.scriptTurnRate) =>
+      new Promise((resolve) => {
+        turnDone?.();
+        turnLeft = MathUtils.degToRad(degrees);
+        turnRate = Math.abs(turnLeft) / Math.max(seconds, 1e-3);
+        turnDone = resolve;
+      }),
+    look: (yaw, pitch) => {
+      camera.rotation.y = MathUtils.degToRad(yaw);
+      camera.rotation.x = MathUtils.degToRad(pitch);
+    },
+    move: (x, z) => camera.position.set(x, SIM.eyeHeight, z),
+    tap: (x, y, z) => {
+      const ray = new Ray(camera.getWorldPosition(new Vector3()));
+      ray.direction.set(x, y, z).sub(ray.origin).normalize();
+      for (const callback of tapCallbacks) callback(ray.clone());
+    },
+    object: (name) => {
+      const object = scene.getObjectByName(name);
+      if (!object) return null;
+      const p = object.getWorldPosition(new Vector3());
+      return { x: p.x, y: p.y, z: p.z, visible: object.visible };
+    },
+    pose: () => ({
+      x: camera.position.x,
+      z: camera.position.z,
+      yaw: MathUtils.radToDeg(camera.rotation.y),
+      pitch: MathUtils.radToDeg(camera.rotation.x),
+    }),
+  };
+  (window as unknown as { __sim: SimHook }).__sim = hook;
+
   const callbacks: FrameCallback[] = [];
   let last = -1;
   renderer.setAnimationLoop((time) => {
     const dt = last < 0 ? 0 : Math.min(0.1, (time - last) / 1000);
     last = time;
     moveCamera(dt);
+    if (turnDone) {
+      const step = Math.min(Math.abs(turnLeft), turnRate * dt);
+      camera.rotation.y += Math.sign(turnLeft) * step;
+      turnLeft -= Math.sign(turnLeft) * step;
+      if (Math.abs(turnLeft) < 1e-9) {
+        turnDone();
+        turnDone = null;
+      }
+    }
     sensor.update(camera);
-    for (const callback of callbacks) callback(dt);
+    for (const callback of callbacks) callback(dt * speed);
     renderer.setClearColor(SIM.backgroundColor, 1);
     renderer.clear();
     renderer.render(room, camera);
@@ -79,6 +140,7 @@ export function createSimWorld(container: HTMLElement): World {
     renderer,
     depth,
     occlusion: depthMap.occlusion,
+    depthMap,
     light: { granted: false, estimating: false },
     ended,
     onFrame: (callback) => void callbacks.push(callback),
