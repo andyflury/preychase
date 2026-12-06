@@ -1,17 +1,26 @@
-import { Matrix4, Vector3, type PerspectiveCamera } from 'three';
-import { BEHAVIOUR, DEPTH, ESCAPE, FLOOR_MAP, HIDING, PLACEMENT, SPAWN } from '../tuning.ts';
+import { Box3, Matrix4, Vector3, type PerspectiveCamera, type Ray } from 'three';
+import { BEHAVIOUR, DEPTH, ESCAPE, FLEE, FLOOR_MAP, HIDING, PLACEMENT, SPAWN } from '../tuning.ts';
 import { depthGeometry, projectToView, realDepthAt, type DepthAtPoint, type DepthGeometry, type ViewPoint } from '../world/depthPoints.ts';
 import { pointInFront } from '../world/placement.ts';
 import type { World } from '../world/world.ts';
 import type { Animal } from './animal.ts';
 import { Behaviour, between, type Actor, type Gait, type Pose } from './behaviour.ts';
+import { hitVolume, judgeTap, rayHitsVolume, type TapVerdict } from './catch.ts';
 import type { FloorMap, FloorPoint, PathSearch } from './floorMap.ts';
-import { chooseHidingSpot, coverAt, HidingMemory, probeHeights, type HidingCandidate, type HidingProbe, type ScoredSpot } from './hiding.ts';
+import { chooseFleeSpot, chooseHidingSpot, coverAt, HidingMemory, probeHeights, type HidingCandidate, type HidingProbe, type ScoredSpot } from './hiding.ts';
+import { rushing } from './playerSpeed.ts';
 
 const _eye = new Vector3();
 const _point = new Vector3();
 const _view: ViewPoint = { ndcX: 0, ndcY: 0, depth: 0 };
 const _depthAt: DepthAtPoint = { real: 0, own: 0 };
+const _hit = new Vector3();
+
+/** What a tap did to the animal: the verdict and the player's horizontal distance to the animal, metres. */
+export interface TapResult {
+  verdict: TapVerdict;
+  distance: number;
+}
 
 /** The camera's current view for many inCameraView tests: its world-to-view matrix and projection. */
 export interface CameraView {
@@ -58,6 +67,9 @@ export class Prey implements Actor<FloorPoint[]> {
   chosen: ScoredSpot | null = null;
   readonly clearance: number;
   readonly heights: number[];
+  /** Player's horizontal distance to the animal at the last think, metres. */
+  playerDistance = Infinity;
+  private readonly volume: Box3;
   private readonly memory = new HidingMemory();
   private geometry: DepthGeometry | undefined;
   private readonly view: CameraView = { viewFromWorld: new Matrix4(), projection: new Matrix4() };
@@ -72,6 +84,7 @@ export class Prey implements Actor<FloorPoint[]> {
   ) {
     this.clearance = Math.round((animal.width / 2 + FLOOR_MAP.clearanceMargin) * 100) / 100;
     this.heights = probeHeights(animal.def.heightM);
+    this.volume = hitVolume(animal.bounds);
     this.spawn();
   }
 
@@ -83,7 +96,7 @@ export class Prey implements Actor<FloorPoint[]> {
     this.animal.show();
     this.candidates = [];
     this.chosen = null;
-    this.behaviour = new Behaviour<FloorPoint[]>(this, this.animal.def.behaviour.escapeSeconds, this.random);
+    this.behaviour = new Behaviour<FloorPoint[]>(this, this.animal.def.behaviour.escapeSeconds, this.animal.def.behaviour.skittish, this.random);
   }
 
   /** Moves the animal to the walkable cell nearest `point` (or onto `point` itself when none is near), facing the player. */
@@ -106,10 +119,33 @@ export class Prey implements Actor<FloorPoint[]> {
     return this.behaviour.mode === 'gone';
   }
 
-  /** Advances the behaviour, which may plan; the body moves in animal.update. */
-  think(dt: number): void {
+  /** Advances the behaviour, which may plan; the body moves in animal.update. A player rushing the animal at `playerSpeed` startles it. */
+  think(dt: number, playerSpeed: number): void {
     this.time += dt;
+    this.world.camera.getWorldPosition(_eye);
+    const p = this.animal.root.position;
+    this.playerDistance = Math.hypot(p.x - _eye.x, p.z - _eye.z);
+    if (rushing(this.playerDistance, playerSpeed)) this.behaviour.startle();
     this.behaviour.tick(dt);
+  }
+
+  /**
+   * Judges a tap along `ray` against the animal's hit volume (rest-pose box grown by CATCH.hitScale, turned with the animal), the
+   * real depth at the hit point and the player's distance: a catch starts the caught sequence, a too-far tap startles the animal.
+   */
+  tap(ray: Ray): TapResult {
+    this.world.camera.getWorldPosition(_eye);
+    const root = this.animal.root;
+    const distance = Math.hypot(root.position.x - _eye.x, root.position.z - _eye.z);
+    if (!this.behaviour.catchable) return { verdict: 'miss', distance };
+    root.updateMatrixWorld();
+    const hit = rayHitsVolume(ray, root.matrixWorld, this.volume, _hit);
+    const depth = this.world.depthMap;
+    const real = hit && depth.valid ? realDepthAt(depth, (this.geometry = depthGeometry(depth, this.geometry)), hit, _depthAt) : null;
+    const verdict = judgeTap(hit !== null, distance, real);
+    if (verdict === 'caught') this.behaviour.catch();
+    else if (verdict === 'tooFar') this.behaviour.startle();
+    return { verdict, distance };
   }
 
   // Actor
@@ -126,7 +162,11 @@ export class Prey implements Actor<FloorPoint[]> {
 
   pose(pose: Pose, timeScale: number): void {
     this.animal.stop();
-    this.animal.play(pose, timeScale, pose === 'hop');
+    this.animal.play(pose, timeScale, pose === 'hop' || pose === 'happy');
+  }
+
+  facePlayer(): void {
+    this.animal.turnTowards(this.world.camera.getWorldPosition(_eye));
   }
 
   fadeOut(seconds: number): void {
@@ -187,6 +227,29 @@ export class Prey implements Actor<FloorPoint[]> {
       }
     }
     return this.pathTo(search, best);
+  }
+
+  planFlee(): FloorPoint[] | null {
+    this.planned = true;
+    const search = this.map.search(this.startCell(), this.clearance, FLEE.maxPath);
+    if (search.settledCount <= 1) return null;
+    const cells = new Set<number>(this.memory.cells(this.time));
+    for (let i = 0; i < FLEE.samples; i++) cells.add(search.settled[1 + Math.floor(this.random() * (search.settledCount - 1))]!);
+    const candidates: HidingCandidate[] = [];
+    for (const cell of cells) {
+      const cost = search.cost(cell);
+      if (cost >= HIDING.minPath && Number.isFinite(cost) && this.map.walkable(cell, this.clearance)) candidates.push({ cell, x: this.map.centreX(cell), z: this.map.centreZ(cell), pathLength: cost });
+    }
+    this.world.camera.getWorldPosition(_eye);
+    const p = this.animal.root.position;
+    const { best, scored } = chooseFleeSpot(candidates, this.probe(), { x: _eye.x, z: _eye.z }, { x: p.x, z: p.z }, this.map.floorY, this.heights, this.animal.def.behaviour.fleeDistance);
+    for (const s of scored) {
+      if (s.cover === 'hidden') this.memory.remember(s.cell, this.time);
+      else this.memory.forget(s.cell);
+    }
+    this.candidates = scored;
+    this.chosen = best;
+    return best ? this.pathTo(search, best.cell) : null;
   }
 
   exposed(): boolean {

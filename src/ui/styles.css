@@ -197,6 +197,69 @@ canvas {
   }
 }
 
+.hud-score {
+  position: absolute;
+  left: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 64px;
+  height: 72px;
+  padding: 0 22px 0 12px;
+  box-sizing: border-box;
+  border-radius: 36px;
+  background: rgba(0, 0, 0, 0.45);
+  font: 800 44px/1 system-ui, sans-serif;
+  transform-origin: 30% 50%;
+}
+
+.hud-score[hidden] {
+  display: none;
+}
+
+.hud-score svg {
+  width: 52px;
+  height: 52px;
+  color: #ffd23f;
+}
+
+.hud-points {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #ffd23f;
+  font: 900 48px/1 system-ui, sans-serif;
+  white-space: nowrap;
+  -webkit-text-stroke: 2px rgba(90, 50, 0, 0.85);
+  paint-order: stroke fill;
+  opacity: 0;
+}
+
+.hud-points svg {
+  width: 48px;
+  height: 48px;
+}
+
+.hud-too-far {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  padding: 16px;
+  box-sizing: border-box;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.5);
+  color: #fff;
+  opacity: 0;
+}
+
+.hud-too-far svg {
+  width: 100%;
+  height: 100%;
+}
+
 .hud-debug {
   position: absolute;
   top: 8px;
@@ -218,6 +281,8 @@ canvas {
 
 .hud-debug-switches {
   display: flex;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 110px);
   gap: 6px;
 }
 

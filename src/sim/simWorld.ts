@@ -16,9 +16,13 @@ export interface SimHook {
   look(yaw: number, pitch: number): void;
   /** Puts the eye above floor point (x, z). */
   move(x: number, z: number): void;
+  /** Walks the eye in a straight line to above floor point (x, z) at `speed` metres per second of wall-clock time; resolves on arrival. */
+  walkTo(x: number, z: number, speed: number): Promise<void>;
   pose(): { x: number; z: number; yaw: number; pitch: number };
   /** Taps the view where world point (x, y, z) appears, as a click there would. */
   tap(x: number, y: number, z: number): void;
+  /** Taps the view at CSS pixel (x, y) of the canvas, as a click there would. */
+  tapScreen(x: number, y: number): void;
   /** World position of the named object in the game scene and whether it is visible; null when there is none. */
   object(name: string): { x: number; y: number; z: number; visible: boolean } | null;
 }
@@ -65,18 +69,24 @@ export function createSimWorld(container: HTMLElement): World {
   const pointer = new Vector2();
   const down = new Vector2();
   const canvas = renderer.domElement;
+  const tapAt = (clientX: number, clientY: number) => {
+    const rect = canvas.getBoundingClientRect();
+    pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2);
+    raycaster.setFromCamera(pointer, camera);
+    for (const callback of tapCallbacks) callback(raycaster.ray.clone());
+  };
   canvas.addEventListener('pointerdown', (e) => down.set(e.clientX, e.clientY));
   canvas.addEventListener('pointerup', (e) => {
     if (down.distanceTo(pointer.set(e.clientX, e.clientY)) > SIM.tapSlop) return;
-    const rect = canvas.getBoundingClientRect();
-    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2);
-    raycaster.setFromCamera(pointer, camera);
-    for (const callback of tapCallbacks) callback(raycaster.ray.clone());
+    tapAt(e.clientX, e.clientY);
   });
 
   let turnLeft = 0;
   let turnRate = 0;
   let turnDone: (() => void) | null = null;
+  const walkTarget = new Vector3();
+  let walkSpeed = 0;
+  let walkDone: (() => void) | null = null;
   const hook: SimHook = {
     turn: (degrees, seconds = Math.abs(degrees) / SIM.scriptTurnRate) =>
       new Promise((resolve) => {
@@ -90,10 +100,21 @@ export function createSimWorld(container: HTMLElement): World {
       camera.rotation.x = MathUtils.degToRad(pitch);
     },
     move: (x, z) => camera.position.set(x, SIM.eyeHeight, z),
+    walkTo: (x, z, speed) =>
+      new Promise((resolve) => {
+        walkDone?.();
+        walkTarget.set(x, SIM.eyeHeight, z);
+        walkSpeed = speed;
+        walkDone = resolve;
+      }),
     tap: (x, y, z) => {
       const ray = new Ray(camera.getWorldPosition(new Vector3()));
       ray.direction.set(x, y, z).sub(ray.origin).normalize();
       for (const callback of tapCallbacks) callback(ray.clone());
+    },
+    tapScreen: (x, y) => {
+      const rect = canvas.getBoundingClientRect();
+      tapAt(rect.left + x, rect.top + y);
     },
     object: (name) => {
       const object = scene.getObjectByName(name);
@@ -123,6 +144,17 @@ export function createSimWorld(container: HTMLElement): World {
       if (Math.abs(turnLeft) < 1e-9) {
         turnDone();
         turnDone = null;
+      }
+    }
+    if (walkDone) {
+      const left = camera.position.distanceTo(walkTarget);
+      const step = walkSpeed * dt;
+      if (left <= step) {
+        camera.position.copy(walkTarget);
+        walkDone();
+        walkDone = null;
+      } else {
+        camera.position.lerp(walkTarget, step / left);
       }
     }
     sensor.update(camera);

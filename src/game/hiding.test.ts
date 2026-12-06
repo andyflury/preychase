@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HIDING } from '../tuning.ts';
-import { chooseHidingSpot, coverAt, HidingMemory, probeHeights, type HidingCandidate, type HidingProbe } from './hiding.ts';
+import { chooseFleeSpot, chooseHidingSpot, coverAt, HidingMemory, probeHeights, type HidingCandidate, type HidingProbe } from './hiding.ts';
 
 /** A probe for a camera at the origin looking along -z: points with z > -0.5 are out of view, a wall at z = -3 hides what lies behind it for x < 0, and the floor map blocks x > 2. */
 const probe: HidingProbe = {
@@ -63,6 +63,31 @@ describe('chooseHidingSpot', () => {
   it('never picks a spot next to the player', () => {
     const { best } = chooseHidingSpot([spot(0.3, 0.5)], probe, player, 0, heights);
     expect(best).toBeNull();
+  });
+});
+
+describe('chooseFleeSpot', () => {
+  const fox = { x: 0, z: -2 };
+
+  it('runs away from the player rather than past them', () => {
+    const { best, scored } = chooseFleeSpot([spot(0, 2.5), spot(0, -4)], probe, player, fox, 0, heights, 2);
+    expect(scored[0]!.cover).toBe('outOfView');
+    expect(best?.z).toBe(-4);
+  });
+
+  it('prefers hidden spots at the same distance', () => {
+    const { best } = chooseFleeSpot([spot(1, -4), spot(-1, -4)], probe, player, fox, 0, heights, 3);
+    expect(best?.cover).toBe('hidden');
+  });
+
+  it('keeps the minimum distance from the player when it can, else takes the best spot', () => {
+    const near = spot(-0.5, -2.9);
+    const far = spot(1.5, -3);
+    const both = chooseFleeSpot([near, far], probe, player, fox, 0, heights, 3);
+    expect(both.scored[0]!.score).toBeGreaterThan(both.scored[1]!.score);
+    expect(both.best?.x).toBe(1.5);
+    expect(chooseFleeSpot([near], probe, player, fox, 0, heights, 3).best?.x).toBe(-0.5);
+    expect(chooseFleeSpot([], probe, player, fox, 0, heights, 3).best).toBeNull();
   });
 });
 

@@ -2,7 +2,7 @@
 
 AR browser game for a 7-year-old: virtual animals roam the real apartment or garden, hide behind real objects, and must be found and caught by tapping. Runs in Chrome on Android via WebXR. Hosted on GitHub Pages.
 
-Status: M0–M3 done and checked on the S10; next is M4. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
+Status: M0–M3 done and checked on the S10; M4 built, awaiting the S10 check. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
 
 ---
 
@@ -43,11 +43,11 @@ Max 2 animals active at once (performance + clarity). Start with 1; second appea
 ### Animal behaviour (state machine)
 - **Wander** — walks short distances on the floor plane, idles, sniffs.
 - **Hide** — picks a hiding spot (see §4.3) and moves there; idles while hidden.
-- **Alert** — player is near (< 3 m) and moving fast → ears up, looks at player.
-- **Flee** — skittish animals (fox, deer, stag, unicorn, velociraptor) run to a new hiding spot if the player approaches too fast. Dogs (Shiba Inu, husky) tolerate approach and may walk toward the player if the player crouches (camera low). Alpaca, donkey, wolf and large dinosaurs are calm: they walk away slowly rather than flee. The wolf is friendly: curious, never threatening.
+- **Alert** — a skittish animal (manifest `behaviour.skittish`) stops and faces the player for 0.6 s when the player comes within 3 m faster than a normal walk, or taps it from too far (§4.6).
+- **Flee** — after Alert, a skittish animal (fox, deer, stag; later unicorn, velociraptor) runs at its run speed to a hiding spot well away from the player (§4.6), then hides there and ignores rushing and too-far taps for 8 s, so a careful, slow approach can catch it. Not built yet: dogs (Shiba Inu, husky) tolerate approach and may walk toward the player if the player crouches (camera low); alpaca, donkey, wolf and large dinosaurs are calm and walk away slowly rather than flee; the wolf is friendly, curious, never threatening. Non-skittish animals ignore rushing for now.
 - **Restless** — escape timer at ~70 %: faster movement, more frequent sounds, faint pulsing glow on the hint arrow.
 - **Escape** — runs away out of view, fades out.
-- **Caught** — happy animation, sparkle/stars, removed.
+- **Caught** — stops, turns to face the player, plays its happy clip once, a star burst flies up from it, and it fades out (1.2 s in all); then the usual pause before the next animal.
 
 Escape timer per animal: ~60–90 s indoors, ~90–120 s garden (tunable in `tuning.ts`).
 
@@ -66,8 +66,8 @@ Sound does most of the work for a 7-year-old.
 2. **Edge arrow** — after 30 s unseen, a soft arrow at the screen edge points toward the animal.
 
 ### Scoring
-- Base points per catch (e.g. 100), time bonus (faster = more), rarity bonus.
-- "Sterne" shown big; running total on screen corner.
+- Points per catch (`game/scoring.ts`): the manifest's base points plus a time bonus of up to 50 % of the base when caught at once, falling linearly to nothing at the animal's escape time; rounded to tens. Fox (150 base, 80 s): 230 at once, 190 after 40 s, 150 at the end. A rarity bonus comes with the rare creatures (M10).
+- "+N ★" pops up at the caught animal and flies to the star counter in the bottom-left corner (star icon and the session total, readable at arm's length). The total lasts for the session; it is kept with the album from M8.
 - No negative points for escapes.
 
 ### Album
@@ -94,7 +94,7 @@ Sound does most of the work for a 7-year-old.
 - **Hosting**: GitHub Pages via GitHub Actions (build on push to `main`).
 - **Persistence**: `localStorage` (album, settings).
 - **Voice**: pre-generated MP3s (script in repo, run locally with API key — key never committed or shipped).
-- **Desktop simulation**: `dev/sim.html` runs the game without WebXR in a virtual flat with a free camera: a living room (sofa with free floor behind it, table, tall shelf against a wall, free-standing sideboard, armchair) and, through a doorway, a side room (wardrobe, chest). The room stands in for the camera image: it is drawn first and its depth buffer cleared, so it hides animals only through the depth map, as real objects do in AR. `sim/simDepth.ts` renders the room's planar depth into a 160×90 float target from a depth camera that is landscape and turned a quarter about the view axis when the view is portrait, reads it back asynchronously whenever the view has moved, and feeds it through the same depth source as device depth, with the matching `normDepthBufferFromNormView`. The depth map carries the view camera's projection and world matrix at render time, so the simulation's floor map comes only from its synthetic depth through the same path as on the device. The floor is y = 0 without calibration, the light is fixed, and a mouse click that doesn't drag is a tap. `?speed=n` multiplies the dt the game's frame callbacks get (timers, movement, animation), not the camera. `?depthLag=n` renders the depth from the pose n frames ago but reports it with the current pose, `?depthNoise=s` multiplies 4 × 4 pixel blocks by 1 ± up to s, and `?depthBias=b` multiplies all depth by 1 + b, to reproduce a phone's depth faults. `window.__sim` (turn, look, move, tap, object, pose) drives the camera and reads object positions for scripted checks such as Playwright; game code never uses it. Game logic (floor map, hiding, behaviour, catching, hints) is developed and checked there; the S10 confirms the real AR parts.
+- **Desktop simulation**: `dev/sim.html` runs the game without WebXR in a virtual flat with a free camera: a living room (sofa with free floor behind it, table, tall shelf against a wall, free-standing sideboard, armchair) and, through a doorway, a side room (wardrobe, chest). The room stands in for the camera image: it is drawn first and its depth buffer cleared, so it hides animals only through the depth map, as real objects do in AR. `sim/simDepth.ts` renders the room's planar depth into a 160×90 float target from a depth camera that is landscape and turned a quarter about the view axis when the view is portrait, reads it back asynchronously whenever the view has moved, and feeds it through the same depth source as device depth, with the matching `normDepthBufferFromNormView`. The depth map carries the view camera's projection and world matrix at render time, so the simulation's floor map comes only from its synthetic depth through the same path as on the device. The floor is y = 0 without calibration, the light is fixed, and a mouse click that doesn't drag is a tap. WASD walks at 0.7 m/s, slower than rushing an animal, and Shift+WASD runs at 1.8 m/s, faster than it. `?speed=n` multiplies the dt the game's frame callbacks get (timers, movement, animation), not the camera. `?depthLag=n` renders the depth from the pose n frames ago but reports it with the current pose, `?depthNoise=s` multiplies 4 × 4 pixel blocks by 1 ± up to s, and `?depthBias=b` multiplies all depth by 1 + b, to reproduce a phone's depth faults. `window.__sim` (turn, look, move, walkTo at a given speed, tap at a world point, tapScreen at a screen point, object, pose) drives the camera and reads object positions for scripted checks such as Playwright; game code never uses it. Game logic (floor map, hiding, behaviour, catching, hints) is developed and checked there; the S10 confirms the real AR parts.
 
 ---
 
@@ -126,7 +126,7 @@ The game has no room mesh. It builds a coarse 2D floor map from the depth data i
 **Floor map** (`game/floorMap.ts`, fed by `game/floorScan.ts`)
 - A square grid on the floor plane, 10 cm cells, centred on the calibration point, radius 6 m indoors (12 m garden value, used from M7).
 - Voting: at most every 0.1 game seconds, only on a new depth map, and only on a map that arrived after the camera had turned slower than 25°/s and moved slower than 0.3 m/s for 0.2 s. The device's depth image can lag the frame's pose by a few frames, so maps taken while turning would be unprojected with the wrong pose and smear walls across open floor. Every 5th pixel across and every 4th down is unprojected (about 740 points; the start pixel cycles so every pixel takes its turn).
-- Point classes: a point within 3 cm + 1.5 cm per metre of distance of `floorY` and at most 4.5 m from the camera (garden 8 m) votes floor. A point at least 15 cm above the floor (and at least 5 cm above that floor tolerance), at most 1.5 m above it and at most 3.5 m from the camera (garden 6 m) votes obstacle. Everything else is ignored.
+- Point classes: a point within 3 cm + 1.5 cm per metre of distance of `floorY` and at most 3.5 m from the camera (garden 6 m), the same range as obstacles so no floor is marked where walls cannot be, votes floor. A point at least 15 cm above the floor (and at least 5 cm above that floor tolerance), at most 1.5 m above it and at most 3.5 m from the camera (garden 6 m) votes obstacle. Everything else is ignored.
 - Cells: a pass's verdict for a cell is obstacle when at least a quarter of the cell's points voted obstacle (a wall's foot or a furniture side), else floor. Each cell keeps the number of passes that saw it and a running obstacle share of its verdicts (the first verdict sets it, each later one moves it 30 % of the way). Seen in fewer than 2 passes it is unknown; else obstacle from a share of 0.6, **contested** from 0.25, free below. A cell seen as floor twice and then once as obstacle is contested and free again after three floor passes; where a chair stood, the cell stops being an obstacle after two floor passes and is free after four. Nothing decays: what was seen stays until seen differently.
 - Walkable: free and no obstacle cell within the animal's clearance (half its width + 8 cm). Unknown and contested cells are never walkable. The obstacle count within the clearance is kept per cell and updated only for cells that turn obstacle or stop being one. A table seen from above in one pass of three and as floor underneath in the other two stays contested. Floor the camera has not seen, such as the strip behind a sofa seen only from the front, stays unknown until the player has looked at it from another position.
 - Paths: a Dijkstra flood over walkable cells, 8-connected without cutting corners, bounded by a path length, with integer costs (10 per edge, 14 per diagonal) in a bucket queue. Every decision picks among many destinations, so one flood gives reachability and path length for all candidates at once, and the chosen cell's path follows the flood's parents. String pulling then keeps, from each kept point, the farthest later cell centre reachable in a straight walkable line (grid traversal of the segment). The same traversal answers whether a line of sight crosses an obstacle cell. Random walkable cells in a ring around a point come from `sampleRing`.
@@ -142,14 +142,16 @@ The game has no room mesh. It builds a coarse 2D floor map from the depth data i
 - **Hide**: walks to the chosen spot and idles there. Every 2 s it checks its cover; plainly visible (no probe hidden, not out of view, line of sight free) with the player farther than 2.5 m sends it to a new spot. After 15–25 s at the spot it wanders again.
 - **Restless** from 70 % of `escapeSeconds`: walks 1.5× faster, idles at 1.8× clip speed, hops every 2–4 s, and moves to a new hiding spot every 6–10 s.
 - **Escape** at 100 %: runs at run speed to the reached cell (path up to 6 m) that scores best on out of the camera's view (+5), distance from the player (+1 per metre) and run length (+0.3 per metre), then fades out over 1 s through the material opacity.
+- **Alert**, **Flee** and **Caught** (§2, §4.6): Alert stands and turns on the spot towards the player at up to 5 rad/s for 0.6 s; Flee runs at run speed and lands in Hide at the new spot (Restless past 70 % of `escapeSeconds`) with an 8 s cooldown on startles; Caught plays the happy clip for 0.7 s and fades out over 0.5 s. The escape timer keeps running through Alert and Flee.
 - Movement follows the smoothed path exactly; the body turns towards the next waypoint at up to 5 rad/s and slows to 20 % while facing more than 90° away. Walk and run clips play at ground speed divided by the speed the clip shows at rate 1 (`clipSpeeds` in the manifest, measured from the feet of each model), clamped to 0.5–2×. Attack and death clips are never mapped. Tracks that hold their bone at its rest value (within 0.001) are dropped from the clips at load; the mixer blends missing tracks with the rest pose, so the poses are unchanged. While the animal is outside the camera's view its clips advance in 0.1 s steps.
-- **Spawning**: on a walkable cell 1.5–6 m from the player that is out of the camera's view at every probe height; else any walkable cell; else 1.5 m in front of the player. After an escape the next animal spawns 5–10 s later.
+- **Spawning**: on a walkable cell 1.5–6 m from the player that is out of the camera's view at every probe height; else any walkable cell; else 1.5 m in front of the player. After an escape or a catch the next animal spawns 5–10 s later.
 
 **Debug** (`?debug`)
 - Minimap (switch "Karte", on by default): top-down floor map, −z up: free green, obstacle red, contested orange, unknown clear; the player with heading, the animal, its remaining path and the last hiding candidates coloured by score from blue (low) to yellow (high); below it the behaviour state, the chosen spot's cover, the escape timer and whether the camera counts as still. It redraws at most every 0.5 s on a 180 × 180 canvas.
 - "Punkte": dots at the world points of the last vote pass, coloured by class (floor green, obstacle red, ignored grey). While it is on, passes also run when the camera moves (classifying without voting), so the dots show whether points sit on the real floor and furniture when still and how they smear when turning.
 - The panel shows the game's CPU time per frame, average and worst over 0.25 s, in total and per part: vote (voting passes), decide (behaviour and planning, spawning included), walk (keeping walkability current), anim (movement and clips), map (minimap).
-- A tap on the floor moves the animal to the nearest walkable cell (within 1 m), which counts as arriving at its current goal.
+- "Versetzen" (off by default): while on, a tap on the floor moves the animal to the nearest walkable cell (within 1 m), which counts as arriving at its current goal; while off, taps catch.
+- The panel also shows the player speed with the distance to the animal, and the last tap's result (miss, blocked, too far or caught, with the distance; teleport).
 
 ### 4.4 Fallback mode (no depth: Galaxy Tab S3)
 - Used whenever `depth-sensing` isn't granted. The Galaxy Tab S3 has ARCore but no Depth API, so it always plays in this mode.
@@ -164,9 +166,13 @@ The game has no room mesh. It builds a coarse 2D floor map from the depth data i
 - Pixel ratio capped (e.g. 1.0–1.5) if fps drops; adaptive quality flag.
 
 ### 4.6 Catching
-- Tap → raycast against animal bounding volumes (generous hit-box, +30 %).
-- Distance ≤ 2.0 m (tuning) → caught. Farther → voice "Näher ran!" + animal may react (skittish ones flee).
-- Player speed = camera displacement per second; > threshold within 3 m triggers Alert/Flee for skittish animals.
+All numbers are in `tuning.ts` (`CATCH`, `SCORE`, `PLAYER_SPEED`, `FLEE`, `CATCH_FX`, `HUD_FX`).
+- **Hit test** (`game/catch.ts`): a tap (AR `select`, a click in the simulation) gives a ray from the eye. The hit volume is the animal's rest-pose bounding box at real size, grown by 30 % across and along the body and upward from the floor, turned with the animal; the ray is tested against it in the animal's own space. No per-bone test. The hit point is the middle of the ray's stretch through the volume, which stands for the body's depth along the ray. A ray that misses does nothing.
+- **Verdict**: **blocked** when the depth map (`realDepthAt`) reads real depth more than 0.15 m nearer than the hit point, so nothing is caught through a wall or a sofa; else **caught** when the player's horizontal distance to the animal is at most 2.0 m; else **too far**. Blocked taps do nothing. Caught and fleeing animals can be caught; caught or gone ones cannot.
+- **Caught**: the behaviour turns Caught (§2), the star burst (`render/sparkles.ts`: one `Points` object with 36 star sprites, updated only while it runs) starts at the animal, and the points pop and fly to the counter.
+- **Too far**: a footsteps icon in a 96 px circle pops up just above the animal, bobs and fades within 1.2 s, and a skittish animal is startled (Alert, then Flee). The spoken "Näher ran!" comes with M6.
+- **Player speed** (`game/playerSpeed.ts`): the camera's horizontal displacement across the last 0.5 s divided by that time, smoothed with a 0.3 s time constant. Displacement over a window cancels tracking jitter and the phone's sway; a single frame step faster than 5 m/s is a tracking jump and starts the window over. A player within 3 m moving faster than 1.1 m/s rushes the animal; a child walking normally (0.6–0.9 m/s) stays below that, rushing at 1.2 m/s and more goes over it within a second.
+- **Flee spot** (`chooseFleeSpot` in `game/hiding.ts`, decided in `game/prey.ts`): 30 random cells reached within a 6 m path plus the remembered hidden cells, each with a path of at least 0.5 m, scored by the hiding cover score (§4.3) + 1 per metre from the player + 2 × the cosine between the run and the direction from the player to the animal − 0.1 per metre of path. The best spot at least the manifest's `fleeDistance` from the player wins, else the best of all. Without a reachable spot the animal stays and hides where it is.
 
 ### 4.7 Audio
 - Web Audio via Three.js `AudioListener` on the camera; `PositionalAudio` on each animal.
@@ -243,6 +249,7 @@ preychase/
    ├─ render/occlusionMaterial.ts
    ├─ render/depthOverlay.ts  (debug false-colour depth)
    ├─ render/shadows.ts
+   ├─ render/sparkles.ts    (catch star burst)
    ├─ world/world.ts        (the World interface both sessions implement)
    ├─ world/depthPoints.ts  (depth pixel → world point, real depth at a world point)
    ├─ game/game.ts          (loop, floor scan, spawning, scoring)
@@ -253,7 +260,9 @@ preychase/
    ├─ game/floorScan.ts     (depth votes, heading coverage)
    ├─ game/hiding.ts        (hiding-spot scoring)
    ├─ game/hints.ts         (audio cadence, edge arrow)
-   ├─ game/catch.ts
+   ├─ game/catch.ts         (tap hit volume and verdict)
+   ├─ game/scoring.ts       (points per catch)
+   ├─ game/playerSpeed.ts   (player speed from camera motion)
    ├─ game/fallbackProps.ts
    ├─ audio/audio.ts        (unlock, voice queue, positional)
    ├─ audio/lines.json

@@ -1,14 +1,17 @@
-import { BEHAVIOUR, ESCAPE } from '../tuning.ts';
+import { BEHAVIOUR, CATCH, ESCAPE, FLEE } from '../tuning.ts';
 
 /** A uniform draw from [min, max]. */
 export function between(range: readonly [number, number], random: () => number): number {
   return range[0] + random() * (range[1] - range[0]);
 }
 
-/** Behaviour states: Wander, Hide, Restless (from BEHAVIOUR.restlessShare of the escape time), Escape (at the escape time), gone after the fade. */
-export type Mode = 'wander' | 'hide' | 'restless' | 'escape' | 'gone';
-/** Standing clips. 'hop' plays once. */
-export type Pose = 'idle' | 'idle2' | 'sniff' | 'eat' | 'hop';
+/**
+ * Behaviour states: Wander, Hide, Restless (from BEHAVIOUR.restlessShare of the escape time), Alert and Flee (a skittish animal startled),
+ * Escape (at the escape time), Caught; gone after an escape's or a catch's fade.
+ */
+export type Mode = 'wander' | 'hide' | 'restless' | 'alert' | 'flee' | 'escape' | 'caught' | 'gone';
+/** Standing clips. 'hop' and 'happy' play once. */
+export type Pose = 'idle' | 'idle2' | 'sniff' | 'eat' | 'hop' | 'happy';
 export type Gait = 'walk' | 'run';
 
 /** What the behaviour drives: the animal's body and the planners that choose where it goes. Paths are opaque here. */
@@ -20,19 +23,23 @@ export interface Actor<P> {
   /** Stands and plays a pose at `timeScale`. */
   pose(pose: Pose, timeScale: number): void;
   fadeOut(seconds: number): void;
+  /** Turns on the spot to face the player. */
+  facePlayer(): void;
   /** A short walk to a nearby walkable spot. */
   planWander(): P | null;
   /** A path to a hiding spot. */
   planHide(): P | null;
   /** A run to a spot out of the player's view, as far as practical. */
   planEscape(): P | null;
+  /** A run to a hiding spot well away from the player. */
+  planFlee(): P | null;
   /** Whether the animal stands plainly visible while the player is far away. */
   exposed(): boolean;
 }
 
 /**
- * The animal state machine. Decides when to walk, rest, hide, relocate and escape; the actor decides where.
- * Driven by tick(dt) in game seconds; the escape timer starts at construction.
+ * The animal state machine. Decides when to walk, rest, hide, relocate, flee and escape; the actor decides where.
+ * Driven by tick(dt) in game seconds; the escape timer starts at construction. startle() and catch() come from the player.
  */
 export class Behaviour<P> {
   mode: Mode = 'wander';
@@ -46,10 +53,14 @@ export class Behaviour<P> {
   private hopLeft = 0;
   private hopping = 0;
   private fadeLeft = -1;
+  /** Time left before a startle can work again. */
+  private calmLeft = 0;
 
   constructor(
     private readonly actor: Actor<P>,
     readonly escapeSeconds: number,
+    /** Skittish animals react to startle(); others ignore it. */
+    readonly skittish: boolean,
     private readonly random: () => number = Math.random,
   ) {
     this.enterWander();
@@ -62,8 +73,15 @@ export class Behaviour<P> {
   tick(dt: number): void {
     if (this.mode === 'gone') return;
     this.elapsed += dt;
-    if (this.mode === 'escape') return this.tickEscape(dt);
+    this.calmLeft -= dt;
+    if (this.mode === 'escape' || this.mode === 'caught') return this.tickFade(dt);
     if (this.elapsed >= this.escapeSeconds) return this.enterEscape();
+    if (this.mode === 'alert') return this.tickAlert(dt);
+    if (this.mode === 'flee') {
+      if (this.moving && this.actor.isMoving()) return;
+      this.moving = false;
+      return this.land();
+    }
     if (this.mode !== 'restless' && this.elapsed >= BEHAVIOUR.restlessShare * this.escapeSeconds) return this.enterRestless();
     if (this.mode === 'wander') this.modeLeft -= dt;
     if (this.moving) {
@@ -76,11 +94,47 @@ export class Behaviour<P> {
     else this.tickRestless(dt);
   }
 
+  /** Whether the animal can still be caught: in play, not caught yet and not gone. */
+  get catchable(): boolean {
+    return this.mode !== 'caught' && this.mode !== 'gone';
+  }
+
+  /**
+   * The player rushed the animal or tapped it from too far. A skittish animal that wanders, hides or is restless, and has not fled
+   * within FLEE.cooldownSeconds, turns Alert: it stops and faces the player for FLEE.alertSeconds, then flees. Returns whether it reacted.
+   */
+  startle(): boolean {
+    if (!this.skittish || this.calmLeft > 0) return false;
+    if (this.mode !== 'wander' && this.mode !== 'hide' && this.mode !== 'restless') return false;
+    this.mode = 'alert';
+    this.moving = false;
+    this.actor.pose('idle', 1);
+    this.actor.facePlayer();
+    this.modeLeft = FLEE.alertSeconds;
+    return true;
+  }
+
+  /**
+   * The player caught the animal: it stops, faces the player and plays its happy clip once, then fades out over CATCH.fadeSeconds
+   * after CATCH.happySeconds and is gone. Returns false when it cannot be caught.
+   */
+  catch(): boolean {
+    if (!this.catchable) return false;
+    this.mode = 'caught';
+    this.moving = false;
+    this.actor.pose('happy', 1);
+    this.actor.facePlayer();
+    this.modeLeft = CATCH.happySeconds;
+    this.fadeLeft = -1;
+    return true;
+  }
+
   /** The body was put down where it stands (debug teleport): treated as arriving at the current goal. */
   arrived(): void {
-    if (this.mode === 'gone') return;
+    if (this.mode === 'gone' || this.mode === 'caught' || this.mode === 'alert') return;
     this.moving = false;
-    if (this.mode !== 'escape') this.arrive();
+    if (this.mode === 'flee') this.land();
+    else if (this.mode !== 'escape') this.arrive();
   }
 
   private arrive(): void {
@@ -164,6 +218,25 @@ export class Behaviour<P> {
     this.hopLeft = this.between(BEHAVIOUR.hopSeconds);
   }
 
+  private tickAlert(dt: number): void {
+    this.modeLeft -= dt;
+    if (this.modeLeft > 0) return;
+    this.mode = 'flee';
+    if (!this.go(this.actor.planFlee(), 'run', 1)) this.land();
+  }
+
+  /** The end of a flee: hides (or is restless) where it stands and ignores startles for FLEE.cooldownSeconds. */
+  private land(): void {
+    this.calmLeft = FLEE.cooldownSeconds;
+    if (this.elapsed >= BEHAVIOUR.restlessShare * this.escapeSeconds) {
+      this.mode = 'restless';
+      this.modeLeft = this.between(BEHAVIOUR.restlessRelocateSeconds);
+    } else {
+      this.mode = 'hide';
+    }
+    this.arrive();
+  }
+
   private enterEscape(): void {
     this.mode = 'escape';
     this.moving = false;
@@ -171,12 +244,15 @@ export class Behaviour<P> {
     this.go(this.actor.planEscape(), 'run', 1);
   }
 
-  private tickEscape(dt: number): void {
-    if (this.moving && this.actor.isMoving()) return;
+  /** Escape: runs, then fades over ESCAPE.fadeSeconds. Caught: waits out the happy clip, then fades over CATCH.fadeSeconds. Then gone. */
+  private tickFade(dt: number): void {
+    if (this.mode === 'escape' && this.moving && this.actor.isMoving()) return;
     this.moving = false;
+    if (this.mode === 'caught' && (this.modeLeft -= dt) > 0) return;
     if (this.fadeLeft < 0) {
-      this.actor.fadeOut(ESCAPE.fadeSeconds);
-      this.fadeLeft = ESCAPE.fadeSeconds;
+      const seconds = this.mode === 'caught' ? CATCH.fadeSeconds : ESCAPE.fadeSeconds;
+      this.actor.fadeOut(seconds);
+      this.fadeLeft = seconds;
       return;
     }
     this.fadeLeft -= dt;

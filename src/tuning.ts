@@ -42,8 +42,8 @@ export const FLOOR_MAP = {
   maxMoveSpeed: 0.3,
   stillSeconds: 0.2,
   /** Points farther from the camera than this vote nothing, indoors and in the garden. */
-  freeRangeIndoor: 4.5,
-  freeRangeGarden: 8,
+  freeRangeIndoor: 3.5,
+  freeRangeGarden: 6,
   /** Points farther from the camera than this never vote obstacle, indoors and in the garden. */
   obstacleRangeIndoor: 3.5,
   obstacleRangeGarden: 6,
@@ -163,6 +163,75 @@ export const BEHAVIOUR = {
   hopDuration: 1.2,
 };
 
+/** Catching by tap. Distances metres, times game seconds. */
+export const CATCH = {
+  /** The tap hit volume is the animal's rest-pose box grown by this factor across, along and upward from the floor. */
+  hitScale: 1.3,
+  /** Largest horizontal distance from the player to the animal for a catch. */
+  catchDistance: 2,
+  /** A tap is blocked by something real when the real depth reads more than this nearer than the middle of the ray's stretch through the hit volume. */
+  blockMargin: 0.15,
+  /** Caught: the happy clip plays this long, then the animal fades out over fadeSeconds. */
+  happySeconds: 0.7,
+  fadeSeconds: 0.5,
+};
+
+/** Points for a catch. */
+export const SCORE = {
+  /** Time bonus as a share of the base points when caught at once; falls linearly to 0 at escapeSeconds. */
+  bonusShare: 0.5,
+  /** Points are rounded to multiples of this. */
+  roundTo: 10,
+};
+
+/** Player speed from camera motion: displacement over a window, smoothed. Metres, seconds. */
+export const PLAYER_SPEED = {
+  /** Horizontal displacement is measured over this time span. */
+  windowSeconds: 0.5,
+  /** Time constant of the exponential smoothing of the windowed speed. */
+  smoothSeconds: 0.3,
+  /** A single frame step faster than this (metres per second) is a tracking jump: the window starts over. */
+  jumpSpeed: 5,
+};
+
+/** Alert and flee of skittish animals. Distances metres, speeds metres per second, times game seconds. */
+export const FLEE = {
+  /** A player within this horizontal distance moving faster than rushSpeed startles a skittish animal. */
+  alertDistance: 3,
+  rushSpeed: 1.1,
+  /** Alert: the animal stops and faces the player this long, then flees. */
+  alertSeconds: 0.6,
+  /** After a flee the animal ignores rushing and too-far taps this long. */
+  cooldownSeconds: 8,
+  /** Longest path searched for a flee spot, and reached cells sampled as candidates. */
+  maxPath: 6,
+  samples: 30,
+  /** Flee spot score: hiding cover score plus distancePerMetre per metre from the player plus awayBonus × the cosine between the run and the direction away from the player, minus HIDING.pathPenalty per metre of path. */
+  distancePerMetre: 1,
+  awayBonus: 2,
+};
+
+/** Catch effects. Times seconds, sizes metres. */
+export const CATCH_FX = {
+  /** Star sprites in the burst, their size, outward speed range, the upward speed they drift to, and the burst length. */
+  sparkles: 36,
+  sparkleSize: 0.07,
+  sparkleSpeed: [0.4, 1.1] as const,
+  sparkleRise: 0.6,
+  sparkleSeconds: 1.1,
+  /** Height of the burst's centre as a share of the animal's height. */
+  sparkleHeightShare: 0.6,
+};
+
+/** HUD cues. Times seconds (wall clock). */
+export const HUD_FX = {
+  /** The "come closer" cue at the animal: total time on screen. */
+  tooFarSeconds: 1.2,
+  /** "+N" pops at the animal, then flies to the star counter. */
+  pointsPopSeconds: 0.6,
+  pointsFlySeconds: 0.7,
+};
+
 /** Walking along a path. */
 export const MOVE = {
   /** Fastest turn of the body, radians per second. */
@@ -214,8 +283,9 @@ export const RENDER = {
 export const SIM = {
   /** Camera height above the floor, metres. */
   eyeHeight: 1.1,
-  /** Walking speed, metres per second. */
-  moveSpeed: 1.4,
+  /** WASD walking speed, below FLEE.rushSpeed, and Shift+WASD running speed, above it; metres per second. */
+  walkSpeed: 0.7,
+  runSpeed: 1.8,
   /** Look rotation per dragged pixel, radians. */
   lookPerPixel: 0.004,
   /** Look angle at the start, degrees; negative looks down. */

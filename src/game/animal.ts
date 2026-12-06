@@ -44,6 +44,8 @@ export class Animal {
   /** Footprint in metres: width across the body, length along it. */
   readonly width: number;
   readonly length: number;
+  /** Rest-pose bounding box in root space, metres. */
+  readonly bounds: Box3;
   private readonly mixer: AnimationMixer;
   private readonly actions: Map<AnimationRole, AnimationAction>;
   private readonly materials: Material[];
@@ -58,15 +60,17 @@ export class Animal {
   private fadeLeft = 0;
   private fadeSeconds = 0;
   private pendingAnimation = 0;
+  private turnGoal: number | null = null;
 
-  private constructor(def: AnimalDef, mixer: AnimationMixer, actions: Map<AnimationRole, AnimationAction>, materials: Material[], shadow: ShaderMaterial, width: number, length: number) {
+  private constructor(def: AnimalDef, mixer: AnimationMixer, actions: Map<AnimationRole, AnimationAction>, materials: Material[], shadow: ShaderMaterial, bounds: Box3) {
     this.def = def;
     this.mixer = mixer;
     this.actions = actions;
     this.materials = materials;
     this.shadow = shadow;
-    this.width = width;
-    this.length = length;
+    this.bounds = bounds;
+    this.width = bounds.max.x - bounds.min.x;
+    this.length = bounds.max.z - bounds.min.z;
   }
 
   /** Loads the animal's model from `assetRoot`, sizes it to the manifest height and lets `occlusion` hide it. */
@@ -99,7 +103,8 @@ export class Animal {
     const shadow = createContactShadow(size.x * scale, size.z * scale, occlusion);
     shadow.position.x = centre.x;
     shadow.position.z = centre.z;
-    const animal = new Animal(def, mixer, actions, materials, shadow.material as ShaderMaterial, size.x * scale, size.z * scale);
+    const bounds = new Box3(box.min.clone().multiplyScalar(scale), box.max.clone().multiplyScalar(scale));
+    const animal = new Animal(def, mixer, actions, materials, shadow.material as ShaderMaterial, bounds);
     animal.root.name = def.id;
     animal.root.add(model, shadow);
     return animal;
@@ -121,7 +126,14 @@ export class Animal {
   /** Turns the animal about the vertical axis so its front faces `target`. */
   faceTowards(target: Vector3): void {
     const p = this.root.position;
+    this.turnGoal = null;
     this.setHeading(Math.atan2(target.x - p.x, target.z - p.z));
+  }
+
+  /** Turns on the spot towards `target` at MOVE.turnRate while standing; a new path cancels the turn. */
+  turnTowards(target: Vector3): void {
+    const p = this.root.position;
+    this.turnGoal = Math.atan2(target.x - p.x, target.z - p.z);
   }
 
   setHeading(heading: number): void {
@@ -133,6 +145,7 @@ export class Animal {
   placeAt(position: Vector3): void {
     this.root.position.copy(position);
     this.path = null;
+    this.turnGoal = null;
   }
 
   /** Back to full opacity, any fade cancelled. */
@@ -147,6 +160,7 @@ export class Animal {
    */
   follow(path: readonly FloorPoint[], speed: number, role: AnimationRole, clipSpeed: number): void {
     this.path = path.map((p) => ({ x: p.x, z: p.z }));
+    this.turnGoal = null;
     this.next = 1;
     this.speed = speed;
     this.clipRate = Math.min(MOVE.clipRateMax, Math.max(MOVE.clipRateMin, speed / clipSpeed));
@@ -186,6 +200,7 @@ export class Animal {
   /** Moves, fades and animates; outside the camera's view (`onScreen` false) the clips advance in steps of MOVE.offscreenAnimationStep. */
   update(dt: number, onScreen = true): void {
     if (this.path) this.walk(dt);
+    else if (this.turnGoal !== null) this.turn(dt);
     if (this.fadeLeft > 0) {
       this.fadeLeft = Math.max(0, this.fadeLeft - dt);
       this.setOpacity((this.fadeFrom * this.fadeLeft) / this.fadeSeconds);
@@ -194,6 +209,17 @@ export class Animal {
     if (!onScreen && this.pendingAnimation < MOVE.offscreenAnimationStep) return;
     this.mixer.update(this.pendingAnimation);
     this.pendingAnimation = 0;
+  }
+
+  private turn(dt: number): void {
+    const error = wrapAngle(this.turnGoal! - this.heading);
+    const step = MOVE.turnRate * dt;
+    if (Math.abs(error) <= step) {
+      this.setHeading(this.turnGoal!);
+      this.turnGoal = null;
+    } else {
+      this.setHeading(wrapAngle(this.heading + Math.sign(error) * step));
+    }
   }
 
   private walk(dt: number): void {

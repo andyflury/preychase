@@ -5,7 +5,7 @@ import { horizontalForward } from '../world/placement.ts';
 const _forward = new Vector3();
 const _right = new Vector3();
 
-/** Free camera at fixed eye height: drag to look, WASD or arrow keys to walk. Returns the per-frame update. */
+/** Free camera at fixed eye height: drag to look, WASD or arrow keys to walk at SIM.walkSpeed, with Shift to run at SIM.runSpeed. Returns the per-frame update. */
 export function attachFreeCamera(camera: PerspectiveCamera, element: HTMLElement): (dt: number) => void {
   camera.rotation.order = 'YXZ';
   camera.rotation.x = MathUtils.degToRad(SIM.startPitch);
@@ -31,8 +31,9 @@ export function attachFreeCamera(camera: PerspectiveCamera, element: HTMLElement
     const ahead = +(keys.has('KeyW') || keys.has('ArrowUp')) - +(keys.has('KeyS') || keys.has('ArrowDown'));
     const side = +(keys.has('KeyD') || keys.has('ArrowRight')) - +(keys.has('KeyA') || keys.has('ArrowLeft'));
     if (!ahead && !side) return;
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? SIM.runSpeed : SIM.walkSpeed) / Math.hypot(ahead, side);
     horizontalForward(camera, _forward);
     _right.set(-_forward.z, 0, _forward.x);
-    camera.position.addScaledVector(_forward, ahead * SIM.moveSpeed * dt).addScaledVector(_right, side * SIM.moveSpeed * dt);
+    camera.position.addScaledVector(_forward, ahead * speed * dt).addScaledVector(_right, side * speed * dt);
   };
 }

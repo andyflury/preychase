@@ -1,4 +1,4 @@
-import { HIDING } from '../tuning.ts';
+import { FLEE, HIDING } from '../tuning.ts';
 import type { DepthAtPoint } from '../world/depthPoints.ts';
 import type { FloorPoint } from './floorMap.ts';
 
@@ -62,14 +62,55 @@ const COVER_SCORE: Record<Cover, number> = {
   visible: HIDING.scoreVisible,
 };
 
+/** The cover of a spot and its cover score: the score per cover, plus HIDING.scorePartial × the hidden share when not fully hidden. */
+function coverScore(probe: HidingProbe, x: number, z: number, floorY: number, heights: readonly number[]): { cover: Cover; score: number } {
+  const { cover, hiddenShare } = coverAt(probe, x, z, floorY, heights);
+  return { cover, score: COVER_SCORE[cover] + (cover === 'hidden' ? 0 : HIDING.scorePartial * hiddenShare) };
+}
+
 /** Scores a candidate seen from the player at `player`; -Infinity nearer the player than HIDING.minPlayerDistance. */
 export function scoreSpot(candidate: HidingCandidate, probe: HidingProbe, player: FloorPoint, floorY: number, heights: readonly number[]): ScoredSpot {
   const distance = Math.hypot(candidate.x - player.x, candidate.z - player.z);
   if (distance < HIDING.minPlayerDistance) return { ...candidate, cover: 'visible', score: -Infinity };
-  const { cover, hiddenShare } = coverAt(probe, candidate.x, candidate.z, floorY, heights);
-  const partial = cover === 'hidden' ? 0 : HIDING.scorePartial * hiddenShare;
-  const score = COVER_SCORE[cover] + partial + HIDING.distanceBonus * distance - HIDING.pathPenalty * candidate.pathLength;
-  return { ...candidate, cover, score };
+  const { cover, score } = coverScore(probe, candidate.x, candidate.z, floorY, heights);
+  return { ...candidate, cover, score: score + HIDING.distanceBonus * distance - HIDING.pathPenalty * candidate.pathLength };
+}
+
+/**
+ * Scores a flee candidate for an animal at `from` running from the player at `player`: the cover score, plus FLEE.distancePerMetre
+ * per metre from the player, plus FLEE.awayBonus × the cosine between the run and the direction from the player to the animal,
+ * minus HIDING.pathPenalty per metre of path.
+ */
+export function scoreFleeSpot(candidate: HidingCandidate, probe: HidingProbe, player: FloorPoint, from: FloorPoint, floorY: number, heights: readonly number[]): ScoredSpot {
+  const distance = Math.hypot(candidate.x - player.x, candidate.z - player.z);
+  const { cover, score } = coverScore(probe, candidate.x, candidate.z, floorY, heights);
+  const rx = candidate.x - from.x;
+  const rz = candidate.z - from.z;
+  const ax = from.x - player.x;
+  const az = from.z - player.z;
+  const lengths = Math.hypot(rx, rz) * Math.hypot(ax, az);
+  const away = lengths > 0 ? (rx * ax + rz * az) / lengths : 0;
+  return { ...candidate, cover, score: score + FLEE.distancePerMetre * distance + FLEE.awayBonus * away - HIDING.pathPenalty * candidate.pathLength };
+}
+
+/** Scores every flee candidate and returns them with the best one at least `minDistance` from the player, else the best of all; null without candidates. */
+export function chooseFleeSpot(
+  candidates: readonly HidingCandidate[],
+  probe: HidingProbe,
+  player: FloorPoint,
+  from: FloorPoint,
+  floorY: number,
+  heights: readonly number[],
+  minDistance: number,
+): { best: ScoredSpot | null; scored: ScoredSpot[] } {
+  const scored = candidates.map((c) => scoreFleeSpot(c, probe, player, from, floorY, heights));
+  let best: ScoredSpot | null = null;
+  let bestFar: ScoredSpot | null = null;
+  for (const s of scored) {
+    if (!best || s.score > best.score) best = s;
+    if (Math.hypot(s.x - player.x, s.z - player.z) >= minDistance && (!bestFar || s.score > bestFar.score)) bestFar = s;
+  }
+  return { best: bestFar ?? best, scored };
 }
 
 /** Scores every candidate and returns them with the best one; null when none can be chosen. */
