@@ -2,7 +2,7 @@
 
 AR browser game for a 7-year-old: virtual animals roam the real apartment or garden, hide behind real objects, and must be found and caught by tapping. Runs in Chrome on Android via WebXR. Hosted on GitHub Pages.
 
-Status: M0–M2 done and checked on the S10; M3 built, awaiting the S10 check. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
+Status: M0–M3 done and checked on the S10; next is M4. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
 
 ---
 
@@ -113,6 +113,7 @@ Chrome on Android gives **CPU-optimised** depth (S10: `luminance-alpha`, 160×90
 - **World interface**: `world.occlusion` holds the shared uniforms: the depth texture, `normDepthBufferFromNormView` as a `Matrix4`, and a valid flag. The flag is false without depth sensing and when no depth map arrived for 0.25 s; occluded materials are then fully opaque. Game code applies occlusion the same way in AR and in the simulation.
 - **Occlusion material** (`render/occlusionMaterial.ts`): `applyOcclusion` patches a material through `onBeforeCompile` and works on built-in, skinned and shader materials. The vertex shader passes the clip-space position on; per fragment, NDC → normalized view coordinates (y flipped) → depth-texture coordinates through the matrix, and clip w is the fragment's planar view depth. Four bilinear samples half a depth texel around the fragment each give `1 − smoothstep(real + 0.05, real + 0.05 + 0.12, fragmentDepth)`; their average multiplies alpha. Alpha is exactly 1 where all four samples lie behind the fragment, so an unhidden animal renders as before. Patched materials are transparent with depth writes unchanged. Every animal material and the contact shadow are patched.
 - **Debug overlay**: with `?debug`, the "Tiefe" switch in the debug panel lays the depth map over the view in false colour (0.5 m and nearer red, through yellow, green and cyan, to 5 m and farther blue; no data magenta) through the same mapping, to check that it lines up with the real furniture.
+- **Known limitation**: ARCore depth can miss a real surface and read the floor behind it (on the S10: a wooden table top seen from above). An animal behind or under such a surface stays visible.
 
 ### 4.3 Floor map & hiding-spot selection
 The game has no room mesh. It builds a coarse 2D floor map from the depth data instead, and that map decides where animals may spawn, walk and hide. All numbers below are in `tuning.ts` (`FLOOR_MAP`, `HIDING`, `ESCAPE`, `SPAWN`, `BEHAVIOUR`, `MOVE`).
