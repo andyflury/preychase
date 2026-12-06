@@ -2,7 +2,7 @@
 
 AR browser game for a 7-year-old: virtual animals roam the real apartment or garden, hide behind real objects, and must be found and caught by tapping. Runs in Chrome on Android via WebXR. Hosted on GitHub Pages.
 
-Status: M0–M3 done and checked on the S10; M4 built, awaiting the S10 check. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
+Status: M0–M3 done and checked on the S10. M4 built and checked on the S10 (catch, too-far cue, flee on rush all work) except one open issue, see §10. Depth sensing verified on the target device (Galaxy S10, Chrome): CPU-optimised depth, 160×90 depth map, readings from ~0.4 m. Repo: `andyflury/preychase` (public), site `https://andyflury.github.io/preychase/`.
 
 ---
 
@@ -314,3 +314,4 @@ Each milestone ends with a test on the real S10 (via GitHub Pages or local HTTPS
 
 ## 10. Open items
 - Pick the TTS voice (listen to 2–3 samples with a few lines) at M6.
+- Open M4 issue: on the S10 the fox was visible through a wall and a tap on it counted as a catch. Occlusion and the catch's blocked check both rely on live depth, so the wall was most likely missing from the depth data (plain walls are the hardest surface for S10 depth). Not yet known: whether the wall was plain white, and whether the fox stood behind the wall (next room) or inside it (a floor-map gap). Proposed fix, not yet approved: render floor-map obstacle cells as invisible depth-only slabs spanning the measured obstacle heights (walls floor to 1.5 m, table tops a thin slab) so known walls and furniture occlude and block catches where live depth fails.
