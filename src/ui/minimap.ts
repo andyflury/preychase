@@ -1,5 +1,5 @@
 import { DEBUG } from '../tuning.ts';
-import { FREE, OBSTACLE, type FloorMap, type FloorPoint } from '../game/floorMap.ts';
+import { CONTESTED, FREE, OBSTACLE, UNKNOWN, type FloorMap, type FloorPoint } from '../game/floorMap.ts';
 import type { ScoredSpot } from '../game/hiding.ts';
 
 /** What the minimap draws, read at each redraw. */
@@ -15,7 +15,7 @@ export interface MinimapSource {
 }
 
 /**
- * Debug top-down map of the floor map, -z up: free green, obstacle red, unknown clear; the player with heading,
+ * Debug top-down map of the floor map, -z up: free green, obstacle red, contested orange, unknown clear; the player with heading,
  * the animal, its path and the last hiding candidates coloured by score from blue (low) to yellow (high).
  * Redraws at most every DEBUG.minimapRefreshSeconds.
  */
@@ -25,8 +25,7 @@ export function createMinimap(source: MinimapSource): { element: HTMLElement; up
   element.className = 'hud-minimap';
   const canvas = document.createElement('canvas');
   const size = DEBUG.minimapSize;
-  const scale = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = canvas.height = Math.round(size * scale);
+  canvas.width = canvas.height = size;
   canvas.style.width = canvas.style.height = `${size}px`;
   const status = document.createElement('div');
   element.append(canvas, status);
@@ -54,10 +53,10 @@ export function createMinimap(source: MinimapSource): { element: HTMLElement; up
       for (let i = 0; i < map.state.length; i++) {
         const s = map.state[i];
         const o = 4 * i;
-        data[o] = s === OBSTACLE ? 230 : 40;
-        data[o + 1] = s === FREE ? 200 : 50;
-        data[o + 2] = 60;
-        data[o + 3] = s === FREE || s === OBSTACLE ? 210 : 0;
+        data[o] = s === OBSTACLE ? 230 : s === CONTESTED ? 240 : 40;
+        data[o + 1] = s === FREE ? 200 : s === CONTESTED ? 150 : 50;
+        data[o + 2] = s === CONTESTED ? 20 : 60;
+        data[o + 3] = s === UNKNOWN ? 0 : 210;
       }
       cellCtx.putImageData(image, 0, 0);
     }
@@ -76,14 +75,14 @@ export function createMinimap(source: MinimapSource): { element: HTMLElement; up
       const t = Number.isFinite(c.score) ? (hi > lo ? (c.score - lo) / (hi - lo) : 1) : 0;
       ctx.fillStyle = `rgb(${Math.round(60 + 195 * t)}, ${Math.round(80 + 150 * t)}, ${Math.round(230 - 200 * t)})`;
       ctx.beginPath();
-      ctx.arc(px(c.x), pz(c.z), 2.5 * scale, 0, 2 * Math.PI);
+      ctx.arc(px(c.x), pz(c.z), 2.5, 0, 2 * Math.PI);
       ctx.fill();
     }
 
     const path = source.path();
     if (path && path.length > 1) {
       ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.5 * scale;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(px(path[0]!.x), pz(path[0]!.z));
       for (const p of path.slice(1)) ctx.lineTo(px(p.x), pz(p.z));
@@ -94,9 +93,9 @@ export function createMinimap(source: MinimapSource): { element: HTMLElement; up
     if (animal) {
       ctx.fillStyle = '#ff8a1f';
       ctx.strokeStyle = '#000';
-      ctx.lineWidth = scale;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(px(animal.x), pz(animal.z), 4 * scale, 0, 2 * Math.PI);
+      ctx.arc(px(animal.x), pz(animal.z), 4, 0, 2 * Math.PI);
       ctx.fill();
       ctx.stroke();
     }
@@ -104,7 +103,7 @@ export function createMinimap(source: MinimapSource): { element: HTMLElement; up
     const player = source.player();
     const x = px(player.x);
     const z = pz(player.z);
-    const r = 5 * scale;
+    const r = 5;
     ctx.fillStyle = '#fff';
     ctx.beginPath();
     ctx.moveTo(x + Math.sin(player.heading) * 2 * r, z - Math.cos(player.heading) * 2 * r);

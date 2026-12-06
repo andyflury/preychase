@@ -216,6 +216,11 @@ canvas {
   font: inherit;
 }
 
+.hud-debug-switches {
+  display: flex;
+  gap: 6px;
+}
+
 .hud-debug-toggle {
   min-height: 44px;
   padding: 0 18px;

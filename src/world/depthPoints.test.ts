@@ -123,3 +123,47 @@ describe('projectToView', () => {
     expect(p.ndcY).toBeCloseTo(0);
   });
 });
+
+describe('depth points with a device-style rotated buffer', () => {
+  // Portrait view on a landscape buffer, as the S10 reports: depth u = 1 - view y, depth v = view x (column-major).
+  const rotations: [string, Matrix4][] = [
+    ['quarter turn', new Matrix4().fromArray([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1])],
+    ['opposite quarter turn', new Matrix4().fromArray([0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1])],
+    ['rows flipped', new Matrix4().fromArray([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1])],
+  ];
+  const camera = new PerspectiveCamera(64, 9 / 19.5, 0.05, 60);
+  camera.position.set(-0.4, 1.2, 0.7);
+  camera.rotation.set(-0.5, 2.1, 0.15, 'YXZ');
+  camera.updateMatrixWorld();
+
+  it.each(rotations)('unprojects every pixel to a point that maps back to the same pixel (%s)', (_, uvFromView) => {
+    // Unique depth per pixel: real depth read back at the unprojected point names the pixel it came from.
+    const metres = Float32Array.from({ length: W * H }, (_, i) => 1 + i * 1e-4);
+    const snapshot: DepthSnapshot = { valid: true, version: 1, width: W, height: H, metres, uvFromView, projection: camera.projectionMatrix.clone(), cameraWorld: camera.matrixWorld.clone() };
+    const geometry = depthGeometry(snapshot);
+    const p = new Vector3();
+    let worst = 0;
+    for (let py = 0; py < H; py++) {
+      for (let px = 0; px < W; px++) {
+        unprojectDepthPixel(snapshot, geometry, px, py, p);
+        const d = realDepthAt(snapshot, geometry, p);
+        if (!d) throw new Error(`pixel ${px},${py} unprojects out of view`);
+        if (d.real !== metres[py * W + px]) throw new Error(`pixel ${px},${py} maps back to another pixel`);
+        worst = Math.max(worst, Math.abs(d.own - d.real));
+      }
+    }
+    expect(worst).toBeLessThan(1e-4);
+  });
+
+  it('puts data row 0 where the matrix maps depth v = 0', () => {
+    const [, uvFromView] = rotations[0]!;
+    const metres = new Float32Array(W * H).fill(2);
+    const snapshot: DepthSnapshot = { valid: true, version: 1, width: W, height: H, metres, uvFromView, projection: camera.projectionMatrix.clone(), cameraWorld: camera.matrixWorld.clone() };
+    const geometry = depthGeometry(snapshot);
+    // Depth v = view x: row 0 is the left edge of the portrait view, so its points project to NDC x near -1.
+    const p = unprojectDepthPixel(snapshot, geometry, W / 2, 0, new Vector3())!;
+    const ndc = p.clone().project(camera);
+    expect(ndc.x).toBeLessThan(-0.95);
+    expect(Math.abs(ndc.y)).toBeLessThan(0.05);
+  });
+});

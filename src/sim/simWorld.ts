@@ -26,10 +26,13 @@ export interface SimHook {
 /**
  * The desktop simulation as the game's World: a virtual flat, a free camera at child eye height, fixed light, floor at y = 0.
  * The room stands in for the camera image: it is drawn first and its depth buffer cleared, so it hides animals only through
- * the depth map that SimDepthSensor renders from it, as real objects do in AR. ?speed=n multiplies the dt that frame callbacks get.
+ * the depth map that SimDepthSensor renders from it, as real objects do in AR. ?speed=n multiplies the dt that frame callbacks get;
+ * ?depthLag=frames, ?depthNoise=share and ?depthBias=share add device-like faults to the depth.
  */
 export function createSimWorld(container: HTMLElement): World {
-  const speed = Number(new URLSearchParams(location.search).get('speed')) || 1;
+  const params = new URLSearchParams(location.search);
+  const speed = Number(params.get('speed')) || 1;
+  const faults = { lagFrames: Number(params.get('depthLag')) || 0, noise: Number(params.get('depthNoise')) || 0, bias: Number(params.get('depthBias')) || 0 };
   const renderer = new WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, RENDER.pixelRatioCap));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -47,7 +50,7 @@ export function createSimWorld(container: HTMLElement): World {
 
   const depthMap = new DepthMap();
   const [depthWidth, depthHeight] = SIM.depthMapSize;
-  const sensor = new SimDepthSensor(renderer, room, depthMap, depthWidth, depthHeight);
+  const sensor = new SimDepthSensor(renderer, room, depthMap, depthWidth, depthHeight, faults);
   const depth: DepthStatus = { granted: true, usage: 'simulated', format: 'float32', width: depthWidth, height: depthHeight };
 
   const onResize = () => {

@@ -5,7 +5,8 @@ import { DEPTH_UV_GLSL, occlusionUniforms } from './occlusionMaterial.ts';
 
 /**
  * A full-view quad showing the depth map in false colour, mapped to the view like occluded materials map it:
- * near warm, far cool, no data transparent. Draws over everything; add it to the scene to show it.
+ * red (DEBUG.depthOverlayNear and nearer) through yellow, green and cyan to blue (DEBUG.depthOverlayFar and farther);
+ * no data magenta. Draws over everything; add it to the scene to show it.
  */
 export function createDepthOverlay(occlusion: DepthOcclusion): Mesh {
   const material = new ShaderMaterial({
@@ -25,7 +26,10 @@ export function createDepthOverlay(occlusion: DepthOcclusion): Mesh {
       void main() {
         if (!occlusionValid) discard;
         float d = texture2D(occlusionDepth, occlusionDepthUv(vNdc)).r;
-        if (d > ${DEPTH.maxMeters.toFixed(3)}) discard;
+        if (d > ${DEPTH.maxMeters.toFixed(3)}) {
+          gl_FragColor = vec4(1.0, 0.0, 1.0, ${DEBUG.depthOverlayOpacity.toFixed(3)});
+          return;
+        }
         float t = clamp(log(d / ${DEBUG.depthOverlayNear.toFixed(3)}) / ${Math.log(DEBUG.depthOverlayFar / DEBUG.depthOverlayNear).toFixed(5)}, 0.0, 1.0);
         vec3 rgb = clamp(abs(mod(t * 4.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
         gl_FragColor = vec4(rgb, ${DEBUG.depthOverlayOpacity.toFixed(3)});

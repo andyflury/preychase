@@ -59,6 +59,9 @@ function createTexture(width: number, height: number): DataTexture {
   return texture;
 }
 
+/** Raw samples compared to tell a new depth map from the same one handed out again. */
+const DEPTH_FINGERPRINT_SAMPLES = 16;
+
 /**
  * The depth map behind DepthOcclusion and DepthSnapshot: converts raw depth to metres, smooths it with a 3×3 median on the CPU
  * and uploads it as a half-float single-channel texture. Row 0 of the raw data is texture coordinate v = 0.
@@ -73,6 +76,7 @@ export class DepthMap implements DepthSnapshot {
   /** Smoothed metres. */
   metres = new Float32Array(0);
   private unsmoothed = new Float32Array(0);
+  private readonly fingerprint = new Float64Array(DEPTH_FINGERPRINT_SAMPLES);
 
   get valid(): boolean {
     return this.occlusion.valid.value;
@@ -84,7 +88,8 @@ export class DepthMap implements DepthSnapshot {
 
   /**
    * Takes one depth map with the view it was captured from. Matrices are column-major 4×4: `normDepthBufferFromNormView`,
-   * the view's `projection` and its camera's world matrix `cameraWorld`.
+   * the view's `projection` and its camera's world matrix `cameraWorld`. Data identical to the current map at
+   * DEPTH_FINGERPRINT_SAMPLES spread samples counts as the same map and changes nothing, matrices included.
    */
   update(
     raw: RawDepth,
@@ -96,7 +101,15 @@ export class DepthMap implements DepthSnapshot {
     cameraWorld: ArrayLike<number>,
   ): void {
     let texture = this.occlusion.map.value as DataTexture;
-    if (width !== this.width || height !== this.height) {
+    const sameSize = width === this.width && height === this.height;
+    let same = sameSize && this.occlusion.valid.value;
+    for (let k = 0; k < DEPTH_FINGERPRINT_SAMPLES; k++) {
+      const v = raw[Math.floor(((k + 0.5) * raw.length) / DEPTH_FINGERPRINT_SAMPLES)]!;
+      if (this.fingerprint[k] !== v) same = false;
+      this.fingerprint[k] = v;
+    }
+    if (same) return;
+    if (!sameSize) {
       texture.dispose();
       texture = createTexture(width, height);
       this.occlusion.map.value = texture;

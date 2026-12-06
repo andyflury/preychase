@@ -1,4 +1,4 @@
-import { AnimationMixer, Box3, Group, LoopOnce, LoopRepeat, Mesh, Vector3, type AnimationAction, type Material, type ShaderMaterial } from 'three';
+import { AnimationMixer, Box3, Group, LoopOnce, LoopRepeat, Mesh, Vector3, type AnimationAction, type AnimationClip, type Material, type Object3D, type ShaderMaterial } from 'three';
 import type { AnimalDef, AnimationRole } from '../data/animals.ts';
 import { loadModel } from '../render/models.ts';
 import { applyOcclusion } from '../render/occlusionMaterial.ts';
@@ -6,6 +6,29 @@ import { createContactShadow } from '../render/shadows.ts';
 import { MOVE, SHADOW } from '../tuning.ts';
 import type { DepthOcclusion } from '../world/world.ts';
 import type { FloorPoint } from './floorMap.ts';
+
+/** Largest difference from the rest value, in model units or quaternion components, of a track that is dropped. */
+const REST_EPSILON = 1e-3;
+
+/**
+ * `clip` without the tracks that hold their node at its rest value the whole time. The mixer blends missing tracks
+ * with the rest value, so the clip looks the same alone and in cross-fades. Changes the clip in place.
+ */
+function withoutRestTracks(clip: AnimationClip, root: Object3D): AnimationClip {
+  clip.tracks = clip.tracks.filter((track) => {
+    const dot = track.name.lastIndexOf('.');
+    const node = root.getObjectByName(track.name.slice(0, dot));
+    const property = track.name.slice(dot + 1);
+    const rest = property === 'position' ? node?.position : property === 'quaternion' ? node?.quaternion : property === 'scale' ? node?.scale : undefined;
+    if (!rest) return true;
+    const restValues = rest.toArray() as number[];
+    const values = track.values;
+    const size = restValues.length;
+    for (let i = 0; i < values.length; i++) if (Math.abs(values[i]! - restValues[i % size]!) > REST_EPSILON) return true;
+    return false;
+  });
+  return clip;
+}
 
 function wrapAngle(a: number): number {
   return a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
@@ -34,6 +57,7 @@ export class Animal {
   private fadeFrom = 1;
   private fadeLeft = 0;
   private fadeSeconds = 0;
+  private pendingAnimation = 0;
 
   private constructor(def: AnimalDef, mixer: AnimationMixer, actions: Map<AnimationRole, AnimationAction>, materials: Material[], shadow: ShaderMaterial, width: number, length: number) {
     this.def = def;
@@ -68,7 +92,7 @@ export class Animal {
     for (const [role, name] of Object.entries(def.animations) as [AnimationRole, string][]) {
       const clip = gltf.animations.find((c) => c.name === name);
       if (!clip) throw new Error(`${def.id}: no clip ${name}`);
-      actions.set(role, mixer.clipAction(clip));
+      actions.set(role, mixer.clipAction(withoutRestTracks(clip, model)));
     }
 
     const centre = box.getCenter(new Vector3()).multiplyScalar(scale);
@@ -159,13 +183,17 @@ export class Animal {
     this.fadeLeft = seconds;
   }
 
-  update(dt: number): void {
+  /** Moves, fades and animates; outside the camera's view (`onScreen` false) the clips advance in steps of MOVE.offscreenAnimationStep. */
+  update(dt: number, onScreen = true): void {
     if (this.path) this.walk(dt);
     if (this.fadeLeft > 0) {
       this.fadeLeft = Math.max(0, this.fadeLeft - dt);
       this.setOpacity((this.fadeFrom * this.fadeLeft) / this.fadeSeconds);
     }
-    this.mixer.update(dt);
+    this.pendingAnimation += dt;
+    if (!onScreen && this.pendingAnimation < MOVE.offscreenAnimationStep) return;
+    this.mixer.update(this.pendingAnimation);
+    this.pendingAnimation = 0;
   }
 
   private walk(dt: number): void {

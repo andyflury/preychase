@@ -12,10 +12,12 @@ export type Prompt = 'floor' | 'turn' | null;
 export interface Hud {
   setPrompt(prompt: Prompt): void;
   setFloorY(floorY: number): void;
-  /** Reports the game's own CPU time of one frame, milliseconds; shown in debug mode. */
-  setGameCost(ms: number): void;
+  /** Reports the game's own CPU time in one frame for `part`, milliseconds; 'game' is the total. Shown in debug mode as average and worst per part. */
+  setGameCost(part: string, ms: number): void;
   /** Adds an element to the debug panel; does nothing outside debug mode. */
   addDebug(element: HTMLElement): void;
+  /** Adds an on/off switch to the debug panel; does nothing outside debug mode. */
+  addDebugSwitch(label: string, on: boolean, onChange: (on: boolean) => void): void;
 }
 
 const PROMPT_ICONS = { floor: ICONS.floor, turn: ICONS.turn } as const;
@@ -44,25 +46,30 @@ export function createHud(root: HTMLElement, world: World): Hud {
   root.append(exit, prompt);
 
   let floorY: number | null = null;
-  let gameCostSum = 0;
-  let gameCostWorst = 0;
-  let gameCostFrames = 0;
+  const costs = new Map<string, { sum: number; worst: number }>();
+  let costFrames = 0;
   let panel: HTMLElement | null = null;
+  let switches: HTMLElement | null = null;
+  const addSwitch = (label: string, on: boolean, onChange: (on: boolean) => void) => {
+    const button = hudButton('hud-debug-toggle', () => {
+      on = !on;
+      button.setAttribute('aria-pressed', String(on));
+      onChange(on);
+    });
+    button.textContent = label;
+    button.setAttribute('aria-pressed', String(on));
+    switches?.append(button);
+  };
   if (debugMode) {
     panel = document.createElement('div');
     panel.className = 'hud-debug';
     const text = document.createElement('pre');
-    const overlay = createDepthOverlay(world.occlusion);
-    const depthToggle = hudButton('hud-debug-toggle', () => {
-      const show = !overlay.parent;
-      if (show) world.scene.add(overlay);
-      else world.scene.remove(overlay);
-      depthToggle.setAttribute('aria-pressed', String(show));
-    });
-    depthToggle.textContent = 'Tiefe';
-    depthToggle.setAttribute('aria-pressed', 'false');
-    panel.append(text, depthToggle);
+    switches = document.createElement('div');
+    switches.className = 'hud-debug-switches';
+    panel.append(text, switches);
     root.append(panel);
+    const overlay = createDepthOverlay(world.occlusion);
+    addSwitch('Tiefe', false, (on) => (on ? world.scene.add(overlay) : world.scene.remove(overlay)));
 
     // fps and frame time from performance.now() between frames, independent of the session's frame clock.
     let previous = -1;
@@ -85,14 +92,16 @@ export function createHud(root: HTMLElement, world: World): Hud {
         `depth  ${d.granted ? `${d.usage} ${d.format} ${d.width}×${d.height}${world.occlusion.valid.value ? '' : ' (none)'}` : 'no'}`,
         `light  ${world.light.granted ? (world.light.estimating ? 'estimated' : 'granted, waiting') : 'fixed'}`,
         `floorY ${floorY === null ? '–' : floorY.toFixed(3)}`,
-        `game   ${gameCostFrames ? (gameCostSum / gameCostFrames).toFixed(2) : '–'} ms  max ${gameCostWorst.toFixed(1)} ms`,
+        ...[...costs].map(([part, c]) => `${part.padEnd(6)} ${costFrames ? (c.sum / costFrames).toFixed(3) : '–'} ms  max ${c.worst.toFixed(2)} ms`),
       ].join('\n');
       frames = 0;
       elapsed = 0;
       worst = 0;
-      gameCostSum = 0;
-      gameCostWorst = 0;
-      gameCostFrames = 0;
+      for (const c of costs.values()) {
+        c.sum = 0;
+        c.worst = 0;
+      }
+      costFrames = 0;
     });
   }
 
@@ -104,13 +113,19 @@ export function createHud(root: HTMLElement, world: World): Hud {
     setFloorY(y) {
       floorY = y;
     },
-    setGameCost(ms) {
-      gameCostSum += ms;
-      gameCostWorst = Math.max(gameCostWorst, ms);
-      gameCostFrames++;
+    setGameCost(part, ms) {
+      if (!debugMode) return;
+      let c = costs.get(part);
+      if (!c) costs.set(part, (c = { sum: 0, worst: 0 }));
+      c.sum += ms;
+      c.worst = Math.max(c.worst, ms);
+      if (part === 'game') costFrames++;
     },
     addDebug(element) {
       panel?.append(element);
+    },
+    addDebugSwitch(label, on, onChange) {
+      addSwitch(label, on, onChange);
     },
   };
 }

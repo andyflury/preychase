@@ -73,11 +73,24 @@ const _z = new Vector3(0, 0, 1);
 /**
  * The simulation's depth sensor: renders the planar depth of `room` as seen from the view camera into a small float target,
  * reads it back asynchronously and feeds it to `map` as 'float32' raw depth with the view camera's matrices at render time,
- * the same path as device depth.
+ * the same path as device depth. `faults` can add a pose lag, noise and a bias like a phone's depth.
  * Renders again only when the view has moved and no readback is pending.
  */
+/** Depth faults the simulation can add to study device behaviour: a pose lag in frames, blockwise noise and a bias, both as shares of the depth. */
+export interface SimDepthFaults {
+  lagFrames: number;
+  noise: number;
+  bias: number;
+}
+
+/** Edge of the square pixel blocks that share one noise value. */
+const NOISE_BLOCK = 4;
+
 export class SimDepthSensor {
   private readonly target: WebGLRenderTarget;
+  /** Camera world matrices of the last lagFrames + 1 frames, newest last. */
+  private readonly history: Matrix4[] = [];
+  private readonly currentView = new Matrix4();
   private readonly pixels: Float32Array;
   private readonly raw: Float32Array;
   private readonly depthCamera = new PerspectiveCamera();
@@ -92,6 +105,7 @@ export class SimDepthSensor {
     private readonly map: DepthMap,
     readonly width: number,
     readonly height: number,
+    private readonly faults: SimDepthFaults = { lagFrames: 0, noise: 0, bias: 0 },
   ) {
     this.target = new WebGLRenderTarget(width, height, { type: FloatType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter });
     this.pixels = new Float32Array(width * height * 4);
@@ -99,11 +113,16 @@ export class SimDepthSensor {
     this.lastView.elements.fill(Number.NaN);
   }
 
+  /** Call every frame. With a lag fault, renders from the pose lagFrames frames ago and reports the pose current when the map arrives. */
   update(camera: PerspectiveCamera): void {
-    if (this.pending) return;
     camera.updateMatrixWorld();
-    if (camera.matrixWorld.equals(this.lastView) && camera.projectionMatrix.equals(this.lastProjection)) return;
-    this.lastView.copy(camera.matrixWorld);
+    this.currentView.copy(camera.matrixWorld);
+    const oldest = this.history.length > this.faults.lagFrames ? this.history.shift()! : new Matrix4();
+    this.history.push(oldest.copy(camera.matrixWorld));
+    if (this.pending) return;
+    const renderView = this.history[0]!;
+    if (renderView.equals(this.lastView) && camera.projectionMatrix.equals(this.lastProjection)) return;
+    this.lastView.copy(renderView);
     this.lastProjection.copy(camera.projectionMatrix);
 
     const layout = simDepthLayout(camera.aspect, Math.tan((camera.fov * Math.PI) / 360), this.width / this.height);
@@ -113,7 +132,7 @@ export class SimDepthSensor {
     depthCamera.near = camera.near;
     depthCamera.far = camera.far;
     depthCamera.updateProjectionMatrix();
-    camera.matrixWorld.decompose(depthCamera.position, depthCamera.quaternion, depthCamera.scale);
+    renderView.decompose(depthCamera.position, depthCamera.quaternion, depthCamera.scale);
     depthCamera.quaternion.multiply(_roll.setFromAxisAngle(_z, layout.roll));
     depthCamera.updateMatrixWorld();
 
@@ -136,9 +155,24 @@ export class SimDepthSensor {
       .then(() => {
         if (this.disposed) return;
         for (let i = 0; i < this.raw.length; i++) this.raw[i] = this.pixels[i * 4]!;
-        this.map.update(this.raw, 1, this.width, this.height, layout.uvFromView.elements, this.lastProjection.elements, this.lastView.elements);
+        this.addNoise();
+        const reported = this.faults.lagFrames > 0 ? this.currentView : this.lastView;
+        this.map.update(this.raw, 1, this.width, this.height, layout.uvFromView.elements, this.lastProjection.elements, reported.elements);
       })
       .finally(() => (this.pending = false));
+  }
+
+  private addNoise(): void {
+    const { noise, bias } = this.faults;
+    if (noise === 0 && bias === 0) return;
+    for (let by = 0; by < this.height; by += NOISE_BLOCK) {
+      for (let bx = 0; bx < this.width; bx += NOISE_BLOCK) {
+        const scale = 1 + bias + noise * (2 * Math.random() - 1);
+        for (let y = by; y < Math.min(by + NOISE_BLOCK, this.height); y++) {
+          for (let x = bx; x < Math.min(bx + NOISE_BLOCK, this.width); x++) this.raw[y * this.width + x]! *= scale;
+        }
+      }
+    }
   }
 
   dispose(): void {

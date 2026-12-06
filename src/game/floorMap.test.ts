@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { FLOOR_MAP } from '../tuning.ts';
-import { FloorMap, FREE, OBSTACLE, UNKNOWN } from './floorMap.ts';
+import { classifyPoint, CONTESTED, FloorMap, FREE, IGNORED, OBSTACLE, UNKNOWN } from './floorMap.ts';
 
 const FLOOR = -1;
 
 /** A 4 m map centred on the origin, votes accepted from any distance. */
 function emptyMap(): FloorMap {
-  return new FloorMap(0, 0, FLOOR, 2, 100);
+  return new FloorMap(0, 0, FLOOR, 2, 100, 100);
 }
 
 /** Casts `passes` vote passes with one point per cell: obstacle where `blocked(x, z)`, floor elsewhere, nothing where `skip(x, z)`. */
-function paint(map: FloorMap, blocked: (x: number, z: number) => boolean, skip: (x: number, z: number) => boolean = () => false, passes = 2): void {
+function paint(map: FloorMap, blocked: (x: number, z: number) => boolean, skip: (x: number, z: number) => boolean = () => false, passes = 3): void {
   const points = new Float32Array(map.state.length * 3);
   let n = 0;
   for (let cell = 0; cell < map.state.length; cell++) {
@@ -19,67 +19,116 @@ function paint(map: FloorMap, blocked: (x: number, z: number) => boolean, skip: 
     if (skip(x, z)) continue;
     points.set([x, FLOOR + (blocked(x, z) ? 0.5 : 0), z], 3 * n++);
   }
-  for (let i = 0; i < passes; i++) map.castVotes(points, n, 0, 0, 0, 0);
+  for (let i = 0; i < passes; i++) map.castVotes(points, n, 0, 0, 0);
 }
 
 /** A wall along z = 0 from x = -2 to x = 0.5, leaving a gap at x > 0.5. */
 const wall = (x: number, z: number) => Math.abs(z) < 0.1 && x < 0.5;
 
-function vote(map: FloorMap, points: number[][], eye = [0, 0, 0], elapsed = 0): void {
-  map.castVotes(Float32Array.from(points.flat()), points.length, eye[0]!, eye[1]!, eye[2]!, elapsed);
+function vote(map: FloorMap, points: number[][], eye = [0, 0, 0]): void {
+  map.castVotes(Float32Array.from(points.flat()), points.length, eye[0]!, eye[1]!, eye[2]!);
 }
 
+const at = (map: FloorMap, x: number, z: number) => map.state[map.cellAt(x, z)];
+
+describe('classifyPoint', () => {
+  it('votes floor within the distance-dependent tolerance and obstacle only clearly above it and within the obstacle range', () => {
+    expect(classifyPoint(0.02, 1, 4.5, 3.5)).toBe(FREE);
+    expect(classifyPoint(0.06, 1, 4.5, 3.5)).toBe(IGNORED);
+    expect(classifyPoint(0.06, 3, 4.5, 3.5)).toBe(FREE);
+    expect(classifyPoint(0.12, 1, 4.5, 3.5)).toBe(IGNORED);
+    expect(classifyPoint(FLOOR_MAP.obstacleMinHeight, 1, 4.5, 3.5)).toBe(OBSTACLE);
+    expect(classifyPoint(0.14, 3.4, 4.5, 3.5)).toBe(IGNORED);
+    expect(classifyPoint(0.15, 3.4, 4.5, 3.5)).toBe(OBSTACLE);
+    expect(classifyPoint(0.15, 3.6, 4.5, 3.5)).toBe(IGNORED);
+    expect(classifyPoint(0.5, 3.4, 4.5, 3.5)).toBe(OBSTACLE);
+    expect(classifyPoint(0.5, 4, 4.5, 3.5)).toBe(IGNORED);
+    expect(classifyPoint(0, 5, 4.5, 3.5)).toBe(IGNORED);
+    expect(classifyPoint(1.8, 1, 4.5, 3.5)).toBe(IGNORED);
+    expect(classifyPoint(-0.3, 1, 4.5, 3.5)).toBe(IGNORED);
+  });
+});
+
 describe('FloorMap voting', () => {
-  it('marks floor points free and points above the floor obstacle after enough passes', () => {
+  it('needs minPasses passes before a cell is known', () => {
     const map = emptyMap();
     const points = [[0.05, FLOOR, 0.05], [0.55, FLOOR + 0.4, 0.05]];
     vote(map, points);
-    expect(map.state[map.cellAt(0.05, 0.05)]).toBe(UNKNOWN);
+    expect(at(map, 0.05, 0.05)).toBe(UNKNOWN);
     vote(map, points);
-    expect(map.state[map.cellAt(0.05, 0.05)]).toBe(FREE);
-    expect(map.state[map.cellAt(0.55, 0.05)]).toBe(OBSTACLE);
+    expect(at(map, 0.05, 0.05)).toBe(FREE);
+    expect(at(map, 0.55, 0.05)).toBe(OBSTACLE);
     expect(map.freeArea()).toBeCloseTo(0.01);
   });
 
-  it('lets obstacle evidence win over floor evidence in the same cell', () => {
+  it('lets a few obstacle points among many floor points in a cell count as floor', () => {
     const map = emptyMap();
-    for (let i = 0; i < 4; i++) vote(map, [[0.05, FLOOR, 0.05], [0.06, FLOOR, 0.06], [0.07, FLOOR + 0.3, 0.07]]);
-    expect(map.state[map.cellAt(0.05, 0.05)]).toBe(OBSTACLE);
+    const floor = Array.from({ length: 8 }, (_, i) => [0.01 + i * 0.01, FLOOR, 0.05]);
+    for (let i = 0; i < 4; i++) vote(map, [...floor, [0.05, FLOOR + 0.4, 0.05]]);
+    expect(at(map, 0.05, 0.05)).toBe(FREE);
+  });
+
+  it('makes a cell an obstacle where obstacle points are a real share, as at the foot of a wall or furniture', () => {
+    const map = emptyMap();
+    for (let i = 0; i < 3; i++) vote(map, [[0.05, FLOOR, 0.05], [0.06, FLOOR, 0.06], [0.07, FLOOR + 0.3, 0.07]]);
+    expect(at(map, 0.05, 0.05)).toBe(OBSTACLE);
+  });
+
+  it('outweighs an occasional noisy obstacle pass with repeated floor passes, through contested', () => {
+    const map = emptyMap();
+    const floor = [[0.05, FLOOR, 0.05]];
+    const noise = [[0.05, FLOOR + 0.4, 0.05]];
+    vote(map, floor);
+    vote(map, floor);
+    vote(map, noise);
+    expect(at(map, 0.05, 0.05)).toBe(CONTESTED);
+    expect(map.walkable(map.cellAt(0.05, 0.05), 0)).toBe(false);
+    for (let i = 0; i < 3; i++) vote(map, floor);
+    expect(at(map, 0.05, 0.05)).toBe(FREE);
+  });
+
+  it('keeps a consistently seen obstacle and corrects one that moved away', () => {
+    const map = emptyMap();
+    for (let i = 0; i < 6; i++) vote(map, [[0.55, FLOOR + 0.4, 0.05], [0.05, FLOOR, 0.05]]);
+    vote(map, [[0.55, FLOOR, 0.05]]);
+    expect(at(map, 0.55, 0.05)).toBe(OBSTACLE);
+    let passes = 1;
+    while (at(map, 0.55, 0.05) !== FREE && passes < 20) {
+      vote(map, [[0.55, FLOOR, 0.05]]);
+      passes++;
+    }
+    expect(at(map, 0.55, 0.05)).toBe(FREE);
+    expect(passes).toBeLessThan(10);
+  });
+
+  it('keeps a table footprint off limits when passes from above see its top and passes from below see the floor under it', () => {
+    const map = emptyMap();
+    paint(map, () => false);
+    const footprint: number[][] = [];
+    for (let x = 0.05; x < 0.6; x += 0.1) for (let z = 0.05; z < 0.6; z += 0.1) footprint.push([x, z]);
+    const top = footprint.map(([x, z]) => [x!, FLOOR + 0.75, z!]);
+    const under = footprint.map(([x, z]) => [x!, FLOOR, z!]);
+    for (let i = 0; i < 4; i++) {
+      vote(map, under);
+      vote(map, under);
+      vote(map, top);
+    }
+    for (const [x, z] of footprint) expect(map.walkable(map.cellAt(x!, z!), 0)).toBe(false);
   });
 
   it('ignores points too high, below the floor, beyond the range or outside the map', () => {
-    const map = new FloorMap(0, 0, FLOOR, 2, 3);
+    const map = new FloorMap(0, 0, FLOOR, 2, 3, 3);
     const points = [[0.05, FLOOR + 1.8, 0.05], [0.25, FLOOR - 0.3, 0.05], [0.05, FLOOR, 1.95], [5, FLOOR, 0]];
     for (let i = 0; i < 3; i++) vote(map, points, [0, FLOOR + 1.1, -1.5]);
     expect(map.state.every((s) => s === UNKNOWN)).toBe(true);
   });
 
-  it('widens the floor tolerance with distance', () => {
+  it('classifies without voting', () => {
     const map = emptyMap();
-    const near = [0.05, FLOOR + 0.06, 0.05];
-    const far = [0.05, FLOOR + 0.06, 1.85];
-    const eye = [0.05, FLOOR + 0.5, -0.5];
-    for (let i = 0; i < 3; i++) vote(map, [near, far], eye);
-    expect(map.state[map.cellAt(near[0]!, near[2]!)]).toBe(UNKNOWN);
-    expect(map.state[map.cellAt(far[0]!, far[2]!)]).toBe(FREE);
-  });
-
-  it('forgets evidence through decay and erodes an obstacle where only floor is seen', () => {
-    const map = emptyMap();
-    for (let i = 0; i < 3; i++) vote(map, [[0.05, FLOOR, 0.05], [0.55, FLOOR + 0.4, 0.05]]);
-    vote(map, [], undefined, FLOOR_MAP.decaySeconds * 3);
-    expect(map.state[map.cellAt(0.05, 0.05)]).toBe(UNKNOWN);
-
-    const moved = emptyMap();
-    for (let i = 0; i < 3; i++) vote(moved, [[0.55, FLOOR + 0.4, 0.05]]);
-    expect(moved.state[moved.cellAt(0.55, 0.05)]).toBe(OBSTACLE);
-    let passes = 0;
-    while (moved.state[moved.cellAt(0.55, 0.05)] === OBSTACLE && passes < 100) {
-      vote(moved, [[0.55, FLOOR, 0.05]], undefined, 0.1);
-      passes++;
-    }
-    expect(moved.state[moved.cellAt(0.55, 0.05)]).toBe(FREE);
-    expect(passes).toBeLessThan(20);
+    const classes = new Uint8Array(2);
+    map.castVotes(Float32Array.from([0.05, FLOOR, 0.05, 0.5, FLOOR + 0.5, 0.5]), 2, 0, 0, 0, classes, false);
+    expect(Array.from(classes)).toEqual([FREE, OBSTACLE]);
+    expect(map.state.every((s) => s === UNKNOWN)).toBe(true);
   });
 });
 
@@ -91,6 +140,17 @@ describe('FloorMap walkability', () => {
     expect(map.walkable(map.cellAt(-0.5, 0.15), 0.2)).toBe(false);
     expect(map.walkable(map.cellAt(-0.5, 0.35), 0.2)).toBe(true);
     expect(map.walkable(map.cellAt(-1.8, 1), 0.2)).toBe(false);
+  });
+
+  it('updates the clearance as cells turn obstacle and back', () => {
+    const map = emptyMap();
+    paint(map, () => false);
+    const near = map.cellAt(0.25, 0.05);
+    expect(map.walkable(near, 0.2)).toBe(true);
+    for (let i = 0; i < 3; i++) vote(map, [[0.05, FLOOR + 0.5, 0.05]]);
+    expect(map.walkable(near, 0.2)).toBe(false);
+    for (let i = 0; i < 6; i++) vote(map, [[0.05, FLOOR, 0.05]]);
+    expect(map.walkable(near, 0.2)).toBe(true);
   });
 
   it('finds the nearest walkable cell', () => {
@@ -131,13 +191,15 @@ describe('FloorMap paths', () => {
     expect(cells.at(-1)).toBe(to);
     for (const c of cells) expect(map.walkable(c, 0.2) || c === from).toBe(true);
     expect(Math.max(...cells.map((c) => map.centreX(c)))).toBeGreaterThan(0.5);
-    expect(search.cost[to]).toBeGreaterThan(4);
+    expect(search.cost(to)).toBeGreaterThan(4);
   });
 
-  it('measures path length in metres', () => {
+  it('measures path length in metres and lists reached cells by distance', () => {
     const search = map.search(map.cellAt(-1.45, -1.45), 0.2);
-    expect(search.cost[map.cellAt(-0.45, -1.45)]).toBeCloseTo(1, 5);
-    expect(search.cost[map.cellAt(-0.45, -0.45)]).toBeCloseTo(Math.SQRT2, 5);
+    expect(search.cost(map.cellAt(-0.45, -1.45))).toBeCloseTo(1, 5);
+    expect(search.cost(map.cellAt(-0.45, -0.45))).toBeCloseTo(1.4, 5);
+    expect(search.settled[0]).toBe(search.from);
+    for (let i = 1; i < search.settledCount; i++) expect(search.cost(search.settled[i]!)).toBeGreaterThanOrEqual(search.cost(search.settled[i - 1]!));
   });
 
   it('stops the flood beyond the cost limit and reports unreachable cells', () => {

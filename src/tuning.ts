@@ -33,29 +33,36 @@ export const FLOOR_MAP = {
   /** Radius of the map around the calibration point, indoors and in the garden. */
   radiusIndoor: 6,
   radiusGarden: 12,
-  /** Game seconds between vote passes; a pass runs only on a depth map it has not seen. */
+  /** Game seconds between vote passes; a pass runs only on a depth map whose data changed. */
   voteInterval: 0.1,
   /** Every n-th depth pixel along x and along y votes in a pass; the start pixel cycles so every pixel takes its turn. */
-  voteStride: [4, 3] as const,
-  /** Depth points farther from the camera than this don't vote, indoors and in the garden. */
-  maxRangeIndoor: 4.5,
-  maxRangeGarden: 8,
-  /** A point within floorTolerance + floorTolerancePerMetre × its distance from the camera of the floor height votes its cell free. */
+  voteStride: [5, 4] as const,
+  /** Passes vote only after the camera has turned slower than maxTurnRate (degrees per second) and moved slower than maxMoveSpeed (metres per second) for stillSeconds. */
+  maxTurnRate: 25,
+  maxMoveSpeed: 0.3,
+  stillSeconds: 0.2,
+  /** Points farther from the camera than this vote nothing, indoors and in the garden. */
+  freeRangeIndoor: 4.5,
+  freeRangeGarden: 8,
+  /** Points farther from the camera than this never vote obstacle, indoors and in the garden. */
+  obstacleRangeIndoor: 3.5,
+  obstacleRangeGarden: 6,
+  /** A point within floorTolerance + floorTolerancePerMetre × its distance from the camera of the floor height votes floor. */
   floorTolerance: 0.03,
   floorTolerancePerMetre: 0.015,
-  /** A point between obstacleMinHeight and obstacleMaxHeight above the floor votes its cell obstacle, if also obstacleGap above the floor tolerance. */
-  obstacleMinHeight: 0.1,
+  /** A point between obstacleMinHeight and obstacleMaxHeight above the floor, and at least obstacleGap above the floor tolerance, votes obstacle. */
+  obstacleMinHeight: 0.15,
   obstacleMaxHeight: 1.5,
-  obstacleGap: 0.03,
-  /** A pass adds one vote per cell it saw: obstacle where any point voted obstacle, else free. Evidence is capped at this. */
-  maxEvidence: 6,
-  /** Time constant of the exponential decay of all evidence. */
-  decaySeconds: 600,
-  /** Obstacle evidence a pass removes from a cell where it saw only floor. */
-  freeErodesObstacle: 0.2,
-  /** Evidence that makes a cell an obstacle, or free; obstacle wins. */
-  obstacleVotes: 1.5,
-  freeVotes: 1.5,
+  obstacleGap: 0.05,
+  /** A pass's verdict for a cell is obstacle when at least this share of the cell's points voted obstacle, else floor. */
+  obstaclePointShare: 0.25,
+  /** Weight of a new verdict in a cell's running obstacle share; the first verdict sets it. */
+  shareRate: 0.3,
+  /** Passes a cell needs before it is more than unknown. */
+  minPasses: 2,
+  /** Obstacle share from which a cell is an obstacle, and from which it is contested (seen, but not walkable). */
+  obstacleShare: 0.6,
+  contestedShare: 0.25,
   /** Walkable cells keep at least half the animal's width plus this from every obstacle cell. */
   clearanceMargin: 0.08,
 };
@@ -90,7 +97,7 @@ export const HIDING = {
   ringMin: 1,
   ringMax: 3,
   /** Longest path to a hiding spot, and the shortest: a new spot is always somewhere else. */
-  maxPath: 6,
+  maxPath: 4.5,
   minPath: 0.5,
   /** Spots nearer the player than this are never chosen. */
   minPlayerDistance: 1.2,
@@ -118,7 +125,7 @@ export const HIDING = {
 /** Escape run. Distances metres. */
 export const ESCAPE = {
   /** Longest path searched. */
-  maxPath: 12,
+  maxPath: 6,
   /** Reached cells scored for the escape target. */
   samples: 60,
   /** Added when the target is out of the camera's view; distance from the player adds one per metre. */
@@ -165,6 +172,8 @@ export const MOVE = {
   /** Bounds of the walk and run clip speed relative to their natural speed. */
   clipRateMin: 0.5,
   clipRateMax: 2,
+  /** While the animal is outside the camera's view its clips advance in steps of this many seconds. */
+  offscreenAnimationStep: 0.1,
 };
 
 /** Soft blob shadow under each animal. */
@@ -222,7 +231,7 @@ export const SIM = {
   /** Size of the synthetic depth map in pixels, landscape like the device's. */
   depthMapSize: [160, 90] as const,
   /** Turn rate of window.__sim.turn when no duration is given, degrees per second. */
-  scriptTurnRate: 45,
+  scriptTurnRate: 20,
 };
 
 /** Real-world depth map. Distances metres. */
@@ -255,7 +264,9 @@ export const DEBUG = {
   depthOverlayNear: 0.5,
   depthOverlayFar: 5,
   /** Seconds between minimap redraws. */
-  minimapRefreshSeconds: 0.2,
-  /** Minimap edge in CSS pixels. */
+  minimapRefreshSeconds: 0.5,
+  /** Minimap edge in CSS pixels; the canvas has one pixel per CSS pixel. */
   minimapSize: 180,
+  /** Size of a vote point drawn by the "Punkte" switch, pixels. */
+  votePointSize: 5,
 };

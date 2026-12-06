@@ -1,5 +1,6 @@
 import { Plane, Vector3 } from 'three';
 import { animalById } from '../data/animals.ts';
+import { VotePoints } from '../render/votePoints.ts';
 import { FLOOR_MAP } from '../tuning.ts';
 import { createHud, debugMode } from '../ui/hud.ts';
 import { createMinimap } from '../ui/minimap.ts';
@@ -8,12 +9,13 @@ import type { World } from '../world/world.ts';
 import { Animal } from './animal.ts';
 import { FloorMap } from './floorMap.ts';
 import { FloorVoter, scanDone, YawCoverage } from './floorScan.ts';
-import { Prey, respawnDelay } from './prey.ts';
+import { cameraView, inCameraView, Prey, respawnDelay } from './prey.ts';
 
 /**
  * Runs the game in `world`: calibrates the floor, scans the floor map while the player turns once, then lets the fox
  * wander, hide, turn restless and escape, and spawns it again after a pause. The floor map keeps learning from depth all game.
- * Assets load from `assetRoot`. With ?debug, a tap puts the fox on the walkable cell nearest the tapped floor point.
+ * A frame either votes or plans, never both. Assets load from `assetRoot`.
+ * With ?debug, a tap puts the fox on the walkable cell nearest the tapped floor point.
  */
 export async function startGame(world: World, hudRoot: HTMLElement, assetRoot: URL): Promise<void> {
   const hud = createHud(hudRoot, world);
@@ -21,16 +23,18 @@ export async function startGame(world: World, hudRoot: HTMLElement, assetRoot: U
   const [floor, fox] = await Promise.all([world.calibrateFloor(), Animal.load(animalById('fox'), assetRoot, world.occlusion)]);
   hud.setFloorY(floor.floorY);
 
-  const map = new FloorMap(floor.point.x, floor.point.z, floor.floorY, FLOOR_MAP.radiusIndoor, FLOOR_MAP.maxRangeIndoor);
+  const map = new FloorMap(floor.point.x, floor.point.z, floor.floorY, FLOOR_MAP.radiusIndoor, FLOOR_MAP.freeRangeIndoor, FLOOR_MAP.obstacleRangeIndoor);
   const voter = new FloorVoter(map);
   const coverage = new YawCoverage();
   const forward = new Vector3();
   const eye = new Vector3();
+  const view = cameraView(world.camera);
   let scanSeconds = 0;
   let prey: Prey | null = null;
   let respawnLeft = 0;
   hud.setPrompt('turn');
 
+  const motion = () => (voter.still ? 'still' : 'moving');
   const minimap = debugMode
     ? createMinimap({
         map,
@@ -43,43 +47,83 @@ export async function startGame(world: World, hudRoot: HTMLElement, assetRoot: U
         path: () => fox.remainingPath(),
         candidates: () => prey?.candidates ?? [],
         status: () => {
-          if (!prey) return `scan ${coverage.degrees.toFixed(0)}°  free ${map.freeArea().toFixed(1)} m²`;
+          if (!prey) return `scan ${coverage.degrees.toFixed(0)}°  free ${map.freeArea().toFixed(1)} m²  ${motion()}`;
           const b = prey.behaviour;
-          if (prey.gone) return `gone, next in ${respawnLeft.toFixed(0)} s`;
+          if (prey.gone) return `gone, next in ${respawnLeft.toFixed(0)} s  ${motion()}`;
           const spot = b.mode === 'hide' || b.mode === 'restless' ? ` (${prey.chosen?.cover ?? '–'})` : '';
-          return `${b.mode}${spot}  ${b.elapsed.toFixed(0)}/${b.escapeSeconds} s`;
+          return `${b.mode}${spot}  ${b.elapsed.toFixed(0)}/${b.escapeSeconds} s  ${motion()}`;
         },
       })
     : null;
-  if (minimap) hud.addDebug(minimap.element);
+  let showMap = true;
+  const votePoints = debugMode ? new VotePoints() : null;
+  let shownPass = -1;
+  if (minimap && votePoints) {
+    hud.addDebugSwitch('Punkte', false, (on) => {
+      voter.keepPoints = on;
+      if (on) world.scene.add(votePoints.object);
+      else world.scene.remove(votePoints.object);
+    });
+    hud.addDebugSwitch('Karte', true, (on) => {
+      showMap = on;
+      minimap.element.hidden = !on;
+    });
+    hud.addDebug(minimap.element);
+  }
 
   world.onFrame((dt) => {
     const start = performance.now();
-    voter.update(world.depthMap, dt);
+    let planned = false;
+    let anim = 0;
     if (!prey) {
       scanSeconds += dt;
-      horizontalForward(world.camera, forward);
-      coverage.add(forward.x, forward.z);
       if (scanDone(coverage.degrees, map.freeArea(), scanSeconds)) {
         hud.setPrompt(null);
         prey = new Prey(fox, map, world);
         world.scene.add(fox.root);
+        planned = true;
         console.info(`[game] scan done after ${scanSeconds.toFixed(1)} s: ${coverage.degrees}°, ${map.freeArea().toFixed(1)} m² free`);
       }
     } else if (prey.gone) {
       respawnLeft -= dt;
       if (respawnLeft <= 0) {
         prey.spawn();
+        planned = true;
         console.info('[game] spawn');
       }
     } else {
       const mode = prey.behaviour.mode;
-      prey.update(dt);
+      prey.think(dt);
+      planned = prey.takePlanned();
+      const thought = performance.now();
+      const p = fox.root.position;
+      fox.update(dt, inCameraView(cameraView(world.camera, view), p.x, p.y + fox.def.heightM / 2, p.z));
+      anim = performance.now() - thought;
       if (prey.behaviour.mode !== mode) console.info(`[game] ${mode} → ${prey.behaviour.mode} at ${prey.behaviour.elapsed.toFixed(1)} s`);
       if (prey.gone) respawnLeft = respawnDelay(Math.random);
     }
-    minimap?.update();
-    hud.setGameCost(performance.now() - start);
+    const walkInDecide = map.takeInflateMs();
+    const voteStart = performance.now();
+    const decide = voteStart - start - anim;
+    const voted = voter.update(world.depthMap, world.camera, dt, !planned);
+    if (voted && !prey) {
+      horizontalForward(world.camera, forward);
+      coverage.add(forward.x, forward.z);
+    }
+    if (votePoints && voter.keepPoints && voter.passes !== shownPass) {
+      shownPass = voter.passes;
+      votePoints.update(voter.points, voter.classes, voter.count);
+    }
+    const walkInVote = map.takeInflateMs();
+    const drawStart = performance.now();
+    if (showMap) minimap?.update();
+    const end = performance.now();
+    hud.setGameCost('vote', drawStart - voteStart - walkInVote);
+    hud.setGameCost('decide', decide - walkInDecide);
+    hud.setGameCost('walk', walkInDecide + walkInVote);
+    hud.setGameCost('anim', anim);
+    hud.setGameCost('map', end - drawStart);
+    hud.setGameCost('game', end - start);
   });
 
   if (debugMode) {

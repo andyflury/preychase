@@ -1,6 +1,6 @@
 import { Matrix4, Vector3, type PerspectiveCamera } from 'three';
 import { BEHAVIOUR, DEPTH, ESCAPE, FLOOR_MAP, HIDING, PLACEMENT, SPAWN } from '../tuning.ts';
-import { depthGeometry, projectToView, realDepthAt, type DepthGeometry } from '../world/depthPoints.ts';
+import { depthGeometry, projectToView, realDepthAt, type DepthAtPoint, type DepthGeometry, type ViewPoint } from '../world/depthPoints.ts';
 import { pointInFront } from '../world/placement.ts';
 import type { World } from '../world/world.ts';
 import type { Animal } from './animal.ts';
@@ -10,13 +10,26 @@ import { chooseHidingSpot, coverAt, HidingMemory, probeHeights, type HidingCandi
 
 const _eye = new Vector3();
 const _point = new Vector3();
-const _viewFromWorld = new Matrix4();
+const _view: ViewPoint = { ndcX: 0, ndcY: 0, depth: 0 };
+const _depthAt: DepthAtPoint = { real: 0, own: 0 };
 
-/** Whether a world point lies inside the camera's current view. */
-export function inCameraView(camera: PerspectiveCamera, x: number, y: number, z: number): boolean {
+/** The camera's current view for many inCameraView tests: its world-to-view matrix and projection. */
+export interface CameraView {
+  viewFromWorld: Matrix4;
+  projection: Matrix4;
+}
+
+/** The camera's current view into `target`. */
+export function cameraView(camera: PerspectiveCamera, target: CameraView = { viewFromWorld: new Matrix4(), projection: new Matrix4() }): CameraView {
   camera.updateMatrixWorld();
-  _viewFromWorld.copy(camera.matrixWorld).invert();
-  return projectToView(_point.set(x, y, z), _viewFromWorld, camera.projectionMatrix) !== null;
+  target.viewFromWorld.copy(camera.matrixWorld).invert();
+  target.projection.copy(camera.projectionMatrix);
+  return target;
+}
+
+/** Whether a world point lies inside a camera view. */
+export function inCameraView(view: CameraView, x: number, y: number, z: number): boolean {
+  return projectToView(_point.set(x, y, z), view.viewFromWorld, view.projection, _view) !== null;
 }
 
 /**
@@ -25,9 +38,10 @@ export function inCameraView(camera: PerspectiveCamera, x: number, y: number, z:
  */
 export function chooseSpawn(map: FloorMap, camera: PerspectiveCamera, clearance: number, heights: readonly number[], random: () => number): Vector3 {
   camera.getWorldPosition(_eye);
+  const view = cameraView(camera);
   const y = map.floorY;
   const cells = map.sampleRing(_eye.x, _eye.z, SPAWN.ringMin, SPAWN.ringMax, SPAWN.samples, clearance, random);
-  const outOfView = cells.find((c) => heights.every((h) => !inCameraView(camera, map.centreX(c), y + h, map.centreZ(c))));
+  const outOfView = cells.find((c) => heights.every((h) => !inCameraView(view, map.centreX(c), y + h, map.centreZ(c))));
   const anyCell = outOfView ?? cells[0] ?? map.sampleRing(_eye.x, _eye.z, 0, map.cols * map.cellSize, 1, clearance, random)[0];
   if (anyCell !== undefined) return new Vector3(map.centreX(anyCell), y, map.centreZ(anyCell));
   return pointInFront(camera, y, PLACEMENT.distance);
@@ -46,7 +60,9 @@ export class Prey implements Actor<FloorPoint[]> {
   readonly heights: number[];
   private readonly memory = new HidingMemory();
   private geometry: DepthGeometry | undefined;
+  private readonly view: CameraView = { viewFromWorld: new Matrix4(), projection: new Matrix4() };
   private time = 0;
+  private planned = false;
 
   constructor(
     readonly animal: Animal,
@@ -79,14 +95,21 @@ export class Prey implements Actor<FloorPoint[]> {
     this.behaviour.arrived();
   }
 
+  /** Whether the behaviour planned (searched paths or judged cover) since the last call. */
+  takePlanned(): boolean {
+    const planned = this.planned;
+    this.planned = false;
+    return planned;
+  }
+
   get gone(): boolean {
     return this.behaviour.mode === 'gone';
   }
 
-  update(dt: number): void {
+  /** Advances the behaviour, which may plan; the body moves in animal.update. */
+  think(dt: number): void {
     this.time += dt;
     this.behaviour.tick(dt);
-    this.animal.update(dt);
   }
 
   // Actor
@@ -112,22 +135,24 @@ export class Prey implements Actor<FloorPoint[]> {
   }
 
   planWander(): FloorPoint[] | null {
+    this.planned = true;
     const p = this.animal.root.position;
     const [rMin, rMax] = BEHAVIOUR.wanderStep;
     const search = this.map.search(this.startCell(), this.clearance, rMax * 1.5);
     const cells = this.map.sampleRing(p.x, p.z, rMin, rMax, 8, this.clearance, this.random);
-    const target = cells.find((c) => Number.isFinite(search.cost[c]!));
+    const target = cells.find((c) => Number.isFinite(search.cost(c)));
     return target === undefined ? null : this.pathTo(search, target);
   }
 
   planHide(): FloorPoint[] | null {
+    this.planned = true;
     const p = this.animal.root.position;
     const search = this.map.search(this.startCell(), this.clearance, HIDING.maxPath);
     const cells = new Set(this.map.sampleRing(p.x, p.z, HIDING.ringMin, HIDING.ringMax, HIDING.candidates, this.clearance, this.random));
     for (const c of this.memory.cells(this.time)) cells.add(c);
     const candidates: HidingCandidate[] = [];
     for (const cell of cells) {
-      const cost = search.cost[cell]!;
+      const cost = search.cost(cell);
       if (cost >= HIDING.minPath && cost <= HIDING.maxPath && this.map.walkable(cell, this.clearance)) candidates.push({ cell, x: this.map.centreX(cell), z: this.map.centreZ(cell), pathLength: cost });
     }
     this.world.camera.getWorldPosition(_eye);
@@ -142,21 +167,20 @@ export class Prey implements Actor<FloorPoint[]> {
   }
 
   planEscape(): FloorPoint[] | null {
+    this.planned = true;
     const search = this.map.search(this.startCell(), this.clearance, ESCAPE.maxPath);
-    const reached: number[] = [];
-    for (let c = 0; c < search.cost.length; c++) if (Number.isFinite(search.cost[c]!) && c !== search.from) reached.push(c);
-    if (reached.length === 0) return null;
-    const camera = this.world.camera;
-    camera.getWorldPosition(_eye);
+    if (search.settledCount <= 1) return null;
+    const view = cameraView(this.world.camera, this.view);
+    this.world.camera.getWorldPosition(_eye);
     const mid = this.map.floorY + this.animal.def.heightM / 2;
     let best = -1;
     let bestScore = -Infinity;
     for (let i = 0; i < ESCAPE.samples; i++) {
-      const cell = reached[Math.floor(this.random() * reached.length)]!;
+      const cell = search.settled[1 + Math.floor(this.random() * (search.settledCount - 1))]!;
       const x = this.map.centreX(cell);
       const z = this.map.centreZ(cell);
-      const out = !inCameraView(camera, x, mid, z);
-      const score = (out ? ESCAPE.outOfViewBonus : 0) + Math.hypot(x - _eye.x, z - _eye.z) + ESCAPE.pathBonus * search.cost[cell]!;
+      const out = !inCameraView(view, x, mid, z);
+      const score = (out ? ESCAPE.outOfViewBonus : 0) + Math.hypot(x - _eye.x, z - _eye.z) + ESCAPE.pathBonus * search.cost(cell);
       if (score > bestScore) {
         bestScore = score;
         best = cell;
@@ -166,6 +190,7 @@ export class Prey implements Actor<FloorPoint[]> {
   }
 
   exposed(): boolean {
+    this.planned = true;
     const p = this.animal.root.position;
     this.world.camera.getWorldPosition(_eye);
     if (Math.hypot(p.x - _eye.x, p.z - _eye.z) <= BEHAVIOUR.exposedPlayerDistance) return false;
@@ -194,13 +219,17 @@ export class Prey implements Actor<FloorPoint[]> {
     const depth = this.world.depthMap;
     const camera = this.world.camera;
     const geometry = depth.valid ? (this.geometry = depthGeometry(depth, this.geometry)) : null;
+    const view = geometry ? this.view : cameraView(camera, this.view);
     camera.getWorldPosition(_eye);
     const eyeX = _eye.x;
     const eyeZ = _eye.z;
     return {
       depthAt: (x, y, z) => {
-        if (geometry) return realDepthAt(depth, geometry, _point.set(x, y, z));
-        return inCameraView(camera, x, y, z) ? { real: DEPTH.farMeters, own: 0 } : null;
+        if (geometry) return realDepthAt(depth, geometry, _point.set(x, y, z), _depthAt);
+        if (!inCameraView(view, x, y, z)) return null;
+        _depthAt.real = DEPTH.farMeters;
+        _depthAt.own = 0;
+        return _depthAt;
       },
       lineBlocked: (x, z) => this.map.lineCrossesObstacle(eyeX, eyeZ, x, z),
     };

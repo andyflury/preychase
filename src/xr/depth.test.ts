@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEPTH } from '../tuning.ts';
-import { median3x3, metresFromRaw } from './depth.ts';
+import { DepthMap, median3x3, metresFromRaw } from './depth.ts';
 
 describe('metresFromRaw', () => {
   it('scales raw values to metres', () => {
@@ -62,5 +62,25 @@ describe('median3x3', () => {
     const h = 6;
     const src = Float32Array.from({ length: w * h }, (_, i) => 4 - Math.floor(i / w) * 0.4);
     expect(Array.from(median3x3(src, w, h, new Float32Array(w * h)))).toEqual(Array.from(src));
+  });
+});
+
+describe('DepthMap', () => {
+  const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+  it('takes a map handed out again as the same map, matrices included', () => {
+    const map = new DepthMap();
+    const raw = Uint16Array.from({ length: 160 * 90 }, (_, i) => 500 + (i % 997));
+    map.update(raw, 0.001, 160, 90, identity, identity, identity);
+    expect(map.version).toBe(1);
+    const moved = identity.slice();
+    moved[12] = 2;
+    map.update(raw.slice(), 0.001, 160, 90, identity, identity, moved);
+    expect(map.version).toBe(1);
+    expect(map.cameraWorld.elements[12]).toBe(0);
+    const next = raw.map((v) => v + 1);
+    map.update(next, 0.001, 160, 90, identity, identity, moved);
+    expect(map.version).toBe(2);
+    expect(map.cameraWorld.elements[12]).toBe(2);
   });
 });
